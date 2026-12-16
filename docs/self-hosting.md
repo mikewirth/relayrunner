@@ -51,6 +51,8 @@ The [`pnpm self-host`](../apps/api/scripts/self-host.ts) command does the work. 
 
    Use the email of the GitHub account you signed in with. The Admin pages also need Cloudflare Access (below).
 
+7. **Show the providers you use.** Newer providers, such as Groundbox and Avrea, start hidden from the Providers page, so you can't open their Connection tab. Make the ones you use Live in **Admin › Providers**.
+
 From here, RelayRunner works the way the [docs](https://relayrunner.dev/docs) describe. Point the CLI at your host when you connect a machine:
 
 ```sh
