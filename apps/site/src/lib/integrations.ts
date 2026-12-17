@@ -199,7 +199,7 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
     faqs: [
       {
         q: "How far do Tuist's free minutes go?",
-        a: "Every plan includes 100 macOS minutes or 2,500 Linux minutes a month, from one budget: a minute on tuist-linux (2 vCPU) uses a 25th of a macOS minute, and bigger runners use it faster. On Air, the free plan, jobs stop at the free minutes and you need no card. On Pro, minutes past them cost from $0.05 on macOS and $0.001 on Linux.",
+        a: "Every plan includes 100 macOS minutes and 2,500 Linux minutes a month. Linux minutes count on a 2 vCPU · 8 GB runner such as tuist-linux, so bigger runners use them faster. On Air, the free plan, jobs stop at the free minutes and you need no card. On Pro, minutes past them cost from $0.05 on macOS and $0.001 on Linux.",
       },
       {
         q: "How do I set Tuist up?",
@@ -207,7 +207,7 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
       },
       {
         q: "Which runners does Tuist have?",
-        a: "Every account starts with two profiles: tuist-macos, 8 vCPU and 24 GB on an M5 Pro with Xcode picked on the profile, and tuist-linux, 2 vCPU and 8 GB on Ubuntu 24.04 x64. Other sizes and Xcode versions are profiles you make, each with its own tuist-<name> label. RelayRunner prices only the two defaults.",
+        a: "Every account starts with two profiles: tuist-macos, 8 vCPU and 24 GB on an M5 Pro with Xcode picked on the profile, and tuist-linux, 2 vCPU and 8 GB on Ubuntu 24.04 x64. Other sizes and Xcode versions are profiles you make, each with its own tuist-<name> label. RelayRunner prices only the two defaults, at their default sizes.",
       },
     ],
   },
