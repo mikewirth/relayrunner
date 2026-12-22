@@ -1,4 +1,6 @@
+import { type InputRequiredResult, isInputRequiredResult } from "@modelcontextprotocol/server";
 import { AppError, describeError } from "@relayrunner/errors";
+import { RUNNER_KEYS } from "@relayrunner/runner-order";
 import { z } from "zod";
 import type { Workspace, WorkspaceApi } from "./api.ts";
 
@@ -9,10 +11,12 @@ type Result = { content: { type: "text"; text: string }[]; isError?: boolean };
 
 // API errors, and calls the model can fix itself (such as naming a workspace), come back as tool
 // errors the model can read and act on, not protocol errors: the message, then the code. Answers
-// are unindented JSON: every byte counts against the client's tool-result cap.
-export async function answer(read: () => Promise<unknown>): Promise<Result> {
+// are unindented JSON: every byte counts against the client's tool-result cap. A request for the
+// person (connect_provider's link) goes out as it is.
+export async function answer(read: () => Promise<unknown>): Promise<Result | InputRequiredResult> {
   try {
     const value = await read();
+    if (isInputRequiredResult(value)) return value;
     return { content: [{ type: "text", text: JSON.stringify(value) }] };
   } catch (error) {
     if (!(error instanceof AppError)) throw error;
@@ -27,10 +31,20 @@ export const workspaceArg = z
     "Which workspace, by id or name (see list_workspaces). Needed only when this connection reads more than one.",
   );
 
+/** A runner cloud: every provider but self-hosted and GitHub-hosted, which have nothing to connect. */
+export const cloudArg = z.enum(RUNNER_KEYS).exclude(["machine", "github"]);
+
 export const repositoryArg = z
   .string()
   .optional()
   .describe("A repository in the workspace, as owner/name, for its own runner order.");
+
+export const routerNameArg = z
+  .string()
+  .optional()
+  .describe(
+    "A router config's name, such as 'lite': lowercase letters, digits and hyphens. Not with repository.",
+  );
 
 /** The item `query` names, by id or name (any case). NOT_FOUND names `listTool` to look in. */
 export function findNamed<T extends { id: string; name: string }>(

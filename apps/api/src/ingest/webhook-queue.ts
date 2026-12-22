@@ -24,7 +24,9 @@ import { archiveDeadLetter, recordLastError } from "./dead-letters.ts";
 import { createDb, type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { forgetInstallation } from "../operator/admin-delete.ts";
-import { pingUninstall, readUninstall } from "../operator/operator-pings.ts";
+import { installActor } from "../operator/install-ping-queue.ts";
+import { pingUninstall } from "../operator/install-pings.ts";
+import { readUninstall } from "../operator/operator-pings.ts";
 import { queueRunHistory } from "./run-history.ts";
 import { routeHoldLabels } from "../holds.ts";
 import {
@@ -58,7 +60,12 @@ import { routeIdFromLabels, routeLabel } from "../routing/routing.ts";
 import { pickedLabel, routedStep } from "../routing/route-decisions.ts";
 import { strandedJobName } from "../routing/stranded-jobs.ts";
 import { hostedProviderOf } from "@relayrunner/providers";
-import { isApiProvider, sandboxOfLabels } from "@relayrunner/providers/sandbox";
+import {
+  isLeaseProvider,
+  isSandboxProvider,
+  sandboxOfLabels,
+  type SandboxProviderId,
+} from "@relayrunner/providers/sandbox";
 import { takeoverName } from "../routing/provider-takeover.ts";
 import { exportJob, exportRun } from "../telemetry/export.ts";
 import { traced } from "../tracing.ts";
@@ -389,8 +396,13 @@ async function routeJob(
   // A job on a sandbox provider's label (Modal): start a sandbox for it in the workspace's own
   // account on `queued`.
   const sandbox = sandboxOfLabels(message.job.labels);
-  if (sandbox && isApiProvider(sandbox.provider)) return trackProviderRunner(env, message, sandbox);
-  if (sandbox) return startSandboxRunner(env, message, workspaceId, sandbox);
+  if (sandbox && isLeaseProvider(sandbox.provider))
+    return trackProviderRunner(env, message, sandbox);
+  if (sandbox && isSandboxProvider(sandbox.provider))
+    return startSandboxRunner(env, message, workspaceId, {
+      ...sandbox,
+      provider: sandbox.provider,
+    });
   if (!isPick) return watchProviderJob(env, message, workspaceId);
   // On `queued`, wake a PickRunner for the job, which answers it with the Router's route.
   if (message.action === "queued" && message.installationId) {
@@ -469,6 +481,13 @@ async function dispatchRoute(
       message.action === "completed" && router.dropWaiting(routeId, job),
     ]);
     if (machineId) await setJobMachine(db, message.job.id, machineId);
+    // Its runner may hang and keep the machine's slot, so the machine hears the job is over.
+    const { runnerId } = message.job;
+    if (machineId && runnerId && message.action === "completed")
+      await env.MACHINE_LINK.getByName(machineId).jobEnded(routeId, {
+        jobId: message.job.id,
+        runnerId,
+      });
     return { ...handled, machineId: machineId ?? undefined };
   }
   // A retried `queued` whose job has since ended (cancelled while GitHub refused runners, say)
@@ -627,8 +646,10 @@ async function recordInstallation(
         return null;
       });
       if (uninstall) {
-        await pingUninstall(env, uninstall);
-        await sendUninstallEvent(env, uninstall);
+        await Promise.all([
+          pingUninstall(env, db, message.installationId, uninstall, installActor(message)),
+          sendUninstallEvent(env, uninstall),
+        ]);
       }
       await forgetInstallation(env, db, message.installationId);
     }
@@ -648,7 +669,8 @@ async function recordInstallation(
     },
     observedAt,
   );
-  await ensureWorkspace(db, installation.id);
+  const created = message.event === "installation" && message.action === "created";
+  await ensureWorkspace(db, installation.id, created ? installActor(message) : undefined);
   // Whoever installed the App owns its workspace (#317).
   if (message.event === "installation" && message.action === "created" && message.senderId)
     await recordInstaller(db, installation.id, message.senderId);
@@ -687,7 +709,7 @@ async function startSandboxRunner(
   env: Env,
   message: Extract<WebhookMessage, { event: "workflow_job" }>,
   workspaceId: string | null,
-  sandbox: NonNullable<ReturnType<typeof sandboxOfLabels>>,
+  sandbox: NonNullable<ReturnType<typeof sandboxOfLabels>> & { provider: SandboxProviderId },
 ): Promise<Fields> {
   const namespace = env.MODAL_RUNNER;
   const connected =

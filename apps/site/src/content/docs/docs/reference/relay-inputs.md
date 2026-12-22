@@ -74,6 +74,7 @@ Any input can say `auto` instead of a label. The Router then picks that provider
 | `homemade`   | none    | One Homemade label, such as `homemade-small`. Organizations' repos only.                                                                                                                                     |
 | `jog`        | none    | One Jog label, such as `jog-4vcpu` or `jog-max`. Private repos only.                                                                                                                                         |
 | `heaven`     | none    | A Heaven label, such as `heaven-4vcpu-ubuntu-2404`: 2, 4 or 8 vCPU.                                                                                                                                          |
+| `tuist`      | none    | One Tuist profile label, such as `tuist-macos` or `tuist-linux`. Organizations' repos only.                                                                                                                  |
 | `runs-on`    | none    | One RunsOn label, such as `runs-on=${{ github.run_id }}/runner=2cpu-linux-x64`.                                                                                                                              |
 
 ## Auto sizes
@@ -104,6 +105,22 @@ jobs:
 - A job shows under **Jobs** once it has run with the RelayRunner GitHub App installed.
 - Auto sizes are Linux x64 unless the relay sets `os` or `arch`.
 - **Linux jobs run Ubuntu 24.04** on every provider, GitHub included (`ubuntu-24.04`, not `ubuntu-latest`, which is 26.04), so a job gets the same image wherever it lands. For 26.04, name the label in the relay.
+
+## Which router config
+
+| Input    | Default         | What it is                                                                                                          |
+| -------- | --------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `router` | the usual order | One of your workspace's [router configs](/docs/concepts/runner-order#router-configs), such as `lite`, for this job. |
+
+```yaml
+with:
+  router: lite
+```
+
+- **The job walks that config's order** instead of its repo's own or the workspace's.
+- **A config the workspace doesn't have fails the relay** with the reason, rather than send the job somewhere the config was meant to keep it from.
+- **A job under `jobs` can set its own `router`.** Otherwise it uses the relay's.
+- **Needs relay 1.7.0 or later.**
 
 ## Several jobs from one relay
 
@@ -137,7 +154,7 @@ jobs:
 - Self-hosted machines don't take these jobs. Give a job that should run on a machine a relay of its own. For a matrix job that only ever runs on your own runners, put their labels straight in `runs-on`: GitHub hands each leg to the first free runner, and the job still shows in your reports.
 - If any job has no runner, the relay fails with each job's reason, and none of its jobs start.
 - Each job shows on the Router page as `relay-<job>`, where a relay of its own would be, so a size you set there applies either way.
-- Automatic retries skip jobs routed this way.
+- Automatic retries skip jobs routed this way. After **Re-run failed jobs**, a job that went back to a provider the Router now skips runs the relay again, which re-runs all of its jobs.
 - Needs relay 1.3.0 or later.
 
 ## Output

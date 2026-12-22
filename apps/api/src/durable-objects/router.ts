@@ -6,11 +6,12 @@ import {
   preferFirst,
   type RelayInputs,
   type RunnerKey,
+  unknownRouterText,
 } from "@relayrunner/runner-order";
 import { Recent } from "../recent.ts";
 import { accountUsage } from "../providers/minutes/actions-billing.ts";
 import { accountSpend } from "../providers/prices/provider-spend.ts";
-import { resolveRunnerOrder } from "../routing/runner-orders.ts";
+import { routerConfigOrder, resolveRunnerOrder } from "../routing/runner-orders.ts";
 import {
   blacksmithMinutes,
   type BlacksmithMinutes,
@@ -84,6 +85,7 @@ import {
   countRouted,
   limitedOrder,
   overLimit,
+  overSoftLimit,
   type UsageCount,
   type UsageLimits,
   usageLimits,
@@ -105,10 +107,11 @@ import { log as baseLog, logDispatch, withLogContext } from "../log.ts";
 import { traced } from "../tracing.ts";
 import { providersOfAppSlugs, type HostedProviderId } from "@relayrunner/providers";
 import {
-  isApiProvider,
+  isLeaseProvider,
   isSandboxProvider,
   type SandboxProviderId,
   sandboxLabel,
+  sandboxOfLabels,
 } from "@relayrunner/providers/sandbox";
 import { SANDBOX_TIMEOUT_MS } from "../routing/sandbox-runner.ts";
 import { apiProviderPick, ProviderBackoff } from "../routing/api-provider-pick.ts";
@@ -124,6 +127,8 @@ import {
   refusedOrder,
 } from "../routing/github-refusals.ts";
 import { SPEND_LIMIT_PROVIDERS, spendLimitedOrder } from "../routing/provider-spend-limits.ts";
+import { methodDisabledOrder } from "../routing/provider-methods.ts";
+import { loadCatalog } from "../providers/catalog/provider-catalog.ts";
 import { cycleStart } from "../providers/minutes/actions-billing.ts";
 import { sandboxAdapter } from "../sandboxes/index.ts";
 import { type ProviderAccess, unhealthyCauseText } from "@relayrunner/activity";
@@ -132,6 +137,7 @@ import {
   APPS_TTL_MS,
   missed,
   missGate,
+  pickupEnds,
   SEEN_TTL_MS,
   seenId,
   missId,
@@ -150,6 +156,7 @@ import {
   type GroupAccess,
 } from "../github/github-runners.ts";
 import {
+  NO_RUNNER,
   admits,
   canClaim,
   chooseAndHold,
@@ -214,6 +221,8 @@ export interface PickedJob extends JobStarters, RelayInputs {
   // A shaped relay's platform and `cpus` input (RouteRequest).
   platform?: ShapePlatform;
   cpus?: number;
+  // The router config the relay asked for (RouteRequest.router).
+  router?: string;
   // Only this kind of machine may take the job: set on a job that waits for (or is re-run on) a
   // Self-hosted step narrowed to personal or shared runners, so it keeps to that step's machines.
   machineRunners?: MachineRunners;
@@ -525,7 +534,7 @@ export class Router extends DurableObject<Env> {
     // The full machines the Self-hosted steps found, if the walk got that far, to tell them when a
     // later step takes the job.
     const spilled: string[] = [];
-    const [[workspace], resolved, , over, refusal, spendLimits] = await Promise.all([
+    const [[workspace], resolved, , over, refusal, spendLimits, catalog] = await Promise.all([
       db
         .select({
           skipUnhealthy: schema.workspace.skipUnhealthyRunners,
@@ -539,7 +548,7 @@ export class Router extends DurableObject<Env> {
         )
         .where(eq(schema.workspace.id, job.workspaceId))
         .limit(1),
-      routingOrder(db, job.workspaceId, job.repositoryId),
+      routingOrder(db, job.workspaceId, job.repositoryId, job.router),
       // Jobs already waiting get a free slot before this one can.
       this.drain(),
       // A relay that routes several jobs counts once, on its first leg (RouteRequest.uncounted).
@@ -547,12 +556,24 @@ export class Router extends DurableObject<Env> {
       // A public repo's standard runner is free, so GitHub's billing refusal doesn't hold it up.
       freeOnGitHub(job) ? NO_REFUSAL : this.githubRefusal(job.installationId),
       this.spendLimits(),
+      // Cached per isolate, so this reads D1 at most once a minute.
+      loadCatalog(db),
     ]);
+    // A relay that asks for a router config the workspace doesn't have fails rather than walk
+    // another order: the config may be there to keep its jobs off steps the others have.
+    if ("missing" in resolved)
+      return {
+        runner: null,
+        reason: `${NO_RUNNER}: ${unknownRouterText(resolved.missing)}`,
+        skipped: [],
+        notInOrder: [],
+        router: resolved.missing,
+      };
     const { order, scope } = resolved;
     const ordered = retryOrder(preferFirst(order, job.first), job.retry);
-    const limited = spendLimitedOrder(
-      over ? limitedOrder(ordered, over) : ordered,
-      spendLimits.skip,
+    const limited = methodDisabledOrder(
+      spendLimitedOrder(over ? limitedOrder(ordered, over) : ordered, spendLimits.skip),
+      catalog,
     );
     const walked = await decideRoute(
       typeof refusal.gate === "object" ? refusedOrder(limited, refusal.gate) : limited,
@@ -631,10 +652,14 @@ export class Router extends DurableObject<Env> {
     const decision: RouteDecision =
       "paused" in resolved && walked.runner === null
         ? { ...walked, reason: `${ROUTING_PAUSED_TEXT} ${walked.reason}` }
-        : scope === "repository"
-          ? { ...walked, ownOrder: true }
-          : walked;
-    if (decision.runner !== null && decision.step === "boat") this.boatStarts.took();
+        : {
+            ...walked,
+            ...(scope === "repository" && { ownOrder: true as const }),
+            ...(resolved.name && { router: resolved.name }),
+          };
+    // A Boat job leased through the balance runs on RelayRunner's account, not the workspace's plan.
+    if (decision.runner !== null && decision.step === "boat" && !sandboxOfLabels([decision.runner]))
+      this.boatStarts.took();
     if (refusal.gate === "trial" && decision.runner !== null && decision.step === "github")
       await this.markTrial(refusedKey(job.installationId), refusal.state!);
     const spendTrial = decision.runner !== null && spendLimits.trials.get(decision.step ?? "");
@@ -644,7 +669,7 @@ export class Router extends DurableObject<Env> {
       decision.runner !== null &&
       decision.step !== null &&
       isSandboxProvider(decision.step) &&
-      !isApiProvider(decision.step)
+      !isLeaseProvider(decision.step)
     )
       await this.ctx.storage.put(SANDBOX_KEY + decision.runner, {
         provider: decision.step,
@@ -668,7 +693,8 @@ export class Router extends DurableObject<Env> {
   /**
    * Counts the relay against the workspace's limits and says which one it's past, or null. The
    * day's first relay past a limit opens the workspace's usage health issue and pings operators;
-   * the first relay of a later day within its limits clears it.
+   * the first relay of a later day within its limits clears it. Past a soft daily limit, the relay
+   * still routes and only operators are pinged.
    */
   private async countRelay(db: Db, workspaceId: string, by: number) {
     try {
@@ -682,8 +708,19 @@ export class Router extends DurableObject<Env> {
       const told = count.limitedDay;
       if (over && told !== count.day) count.limitedDay = count.day;
       else if (!over && told && told !== count.day) delete count.limitedDay;
+      const soft = overSoftLimit(count, limits);
+      const tellSoft = soft && count.softLimitedDay !== count.day;
+      if (tellSoft) count.softLimitedDay = count.day;
       this.count = count;
       await this.ctx.storage.put(USAGE_KEY, count);
+      if (tellSoft)
+        await enqueueOperatorPing({
+          kind: "usage_limited",
+          workspaceId,
+          day: count.day,
+          ...soft,
+          soft: true,
+        });
       if (count.limitedDay !== told) {
         if (over) this.log.warn("router.usage_limited", "workspace passed its relay limit", over);
         await Promise.all([
@@ -1068,29 +1105,42 @@ export class Router extends DurableObject<Env> {
     return gate;
   }
 
-  /** A job of the repo waited on the provider with no runner and was taken over. */
-  async providerMissed(key: HostedProviderId, repositoryId: number): Promise<void> {
+  /**
+   * A job of the repo waited on the provider with no runner and was taken over. `slow`: the
+   * provider can see the repo, and didn't start the job within the slow-start wait.
+   */
+  async providerMissed(key: HostedProviderId, repositoryId: number, slow = false): Promise<void> {
     const id = MISS_KEY + missId(key, repositoryId);
-    const state = missed(await this.ctx.storage.get<RepoMiss>(id), Date.now());
+    const state = missed(await this.ctx.storage.get<RepoMiss>(id), Date.now(), slow);
     await this.ctx.storage.put(id, state);
-    // Its next job there gets the minute again, not the slow-start wait.
-    await this.ctx.storage.delete(SEEN_KEY + seenId(key, repositoryId));
+    // One that may not see the repo gets the minute again on its next job, not the slow-start wait.
+    if (!slow) await this.ctx.storage.delete(SEEN_KEY + seenId(key, repositoryId));
     this.log.info("provider.repo_missed", "provider missed a job of the repo", {
       provider: key,
       repositoryId,
+      slow,
       retryAt: state.retryAt,
     });
   }
 
-  /** A runner picked up a job of the repo on the provider: it can see the repo again. */
-  async providerPicked(key: HostedProviderId, repositoryId: number): Promise<void> {
+  /**
+   * A runner picked up a job of the repo on the provider that queued at `queuedAt`: it can see the
+   * repo, and a miss ends unless it was a slow one and the job queued before it (pickupEnds).
+   */
+  async providerPicked(
+    key: HostedProviderId,
+    repositoryId: number,
+    queuedAt: number,
+  ): Promise<void> {
     await this.ctx.storage.put(SEEN_KEY + seenId(key, repositoryId), Date.now());
     const id = MISS_KEY + missId(key, repositoryId);
-    if (await this.ctx.storage.delete(id))
-      this.log.info("provider.repo_recovered", "provider picked up a job of the repo again", {
-        provider: key,
-        repositoryId,
-      });
+    const state = await this.ctx.storage.get<RepoMiss>(id);
+    if (!state || !pickupEnds(state, queuedAt)) return;
+    await this.ctx.storage.delete(id);
+    this.log.info("provider.repo_recovered", "provider picked up a job of the repo again", {
+      provider: key,
+      repositoryId,
+    });
   }
 
   /** Whether the provider picked up a job of the repo within SEEN_TTL_MS, so it can see it. */
@@ -1210,6 +1260,23 @@ export class Router extends DurableObject<Env> {
     return [...stored.values()]
       .filter((state) => state.trippedAt !== null)
       .map(({ key, label, misses, retryAt }) => ({ key, label, misses, retryAt }));
+  }
+
+  /**
+   * Whether the pick skips a hosted provider's runner type for the repo now: it isn't starting
+   * jobs, it missed the repo's jobs, or it refused them for its spend limit, and no trial is due.
+   * Doesn't take a trial.
+   */
+  async skipsProvider(key: HostedProviderId, label: string, repositoryId: number) {
+    const [health, miss, spend] = await Promise.all([
+      this.ctx.storage.get<LabelHealth>(HEALTH_KEY + healthId(key, label)),
+      this.ctx.storage.get<RepoMiss>(MISS_KEY + missId(key, repositoryId)),
+      this.ctx.storage.get<Refusal>(spendLimitKey(key)),
+    ]);
+    const now = Date.now();
+    // The pick's own gates: an object means it skips the step.
+    const gates = [healthGate(health, now), missGate(miss, now), refusalGate(spend, now)];
+    return gates.some((gate) => typeof gate === "object");
   }
 
   /** "Try again now": clears a runner type, so jobs go to it again. */
@@ -1932,14 +1999,19 @@ export class Router extends DurableObject<Env> {
     if (runAttempt <= 1) return null;
     const db = createDb(this.env.DB);
     const key = { repositoryId: queued.repositoryId, runId: queued.runId, runAttempt };
-    const [pick, repo, { order }] = await Promise.all([
+    const [pick, repo, usual] = await Promise.all([
       earlierPick(db, { ...key, label: routeLabel(routeId) }),
       findRepo(db, installationId, fullName),
       resolveRunnerOrder(db, queued.workspaceId, queued.repositoryId),
     ]);
     if (!pick || !repo) return null;
-    // A re-run keeps to the kind of machine the order takes now, when it takes only one.
-    const machineRunners = orderMachineRunners(order);
+    // A re-run keeps to the kind of machine the order its pick walked takes now, when it takes only
+    // one: its relay's router config's, else the usual one. A router config removed since
+    // takes any.
+    const order = pick.router
+      ? (await routerConfigOrder(db, queued.workspaceId, pick.router))?.order
+      : usual.order;
+    const machineRunners = order && orderMachineRunners(order);
     const rerun: Rerun = {
       routeId,
       jobId: queued.jobId,
@@ -2062,10 +2134,11 @@ export class Router extends DurableObject<Env> {
    */
   // A sandbox step's pick: a label made for the job, that label with the pool's count when the
   // workspace's pool is full, or null when the workspace hasn't connected the provider.
-  // An API provider (API_PROVIDER_IDS) is asked for a runner right here (src/routing/api-provider-pick.ts).
-  private async sandboxPick(db: Db, job: PickedJob, key: SandboxProviderId, cpus: number) {
+  // A lease provider (an API provider, or a hosted one through the balance) is asked for a runner
+  // right here (src/routing/api-provider-pick.ts).
+  private async sandboxPick(db: Db, job: PickedJob, key: string, cpus: number) {
     const { workspaceId } = job;
-    if (isApiProvider(key)) {
+    if (isLeaseProvider(key)) {
       // A relay that routes several jobs would wait on the provider once per job: not yet.
       const runners = this.env.PROVIDER_RUNNER;
       if (job.batch || !runners) return null;
@@ -2073,9 +2146,10 @@ export class Router extends DurableObject<Env> {
         // The provider is asked once GitHub queues the job, by the label's ProviderRunner.
         route: (picked) => runners.getByName(picked.label).route(picked),
         backoff: this.providerBackoff,
-        fits: (provider, workspace) => holdFits(db, workspace, provider, Date.now()),
+        fits: (_provider, workspace) => holdFits(db, workspace),
       });
     }
+    if (!isSandboxProvider(key)) return null;
     const max = await sandboxAdapter(key).limit(db, workspaceId, this.env);
     if (max === null) return null;
     const label = sandboxLabel(key, cpus, newRouteId());
@@ -2207,6 +2281,7 @@ function logDecision(job: PickedJob, decision: RouteDecision, decideMs: number) 
           : undefined,
     skipped: decision.skipped.map(({ key, reason }) => `${key}:${reason}`),
     ownOrder: Boolean(decision.ownOrder),
+    ...(decision.router && { router: decision.router }),
     retry: Boolean(job.retry),
     private: job.private,
     size: job.size,

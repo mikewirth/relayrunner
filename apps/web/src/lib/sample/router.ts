@@ -10,12 +10,24 @@ import type { FreeMinutes } from "../free-minutes.ts";
 import { sampleFreeMinutes } from "./free-minutes.ts";
 import { sampleConnections } from "./provider-connections.ts";
 import type { ProviderSpend } from "../provider-spend.ts";
-import type { RepoRunnerOrder, RunnerOrderResponse } from "../runner-order.ts";
+import type { RouterConfigOrder, RepoRunnerOrder, RunnerOrderResponse } from "../runner-order.ts";
 import { sampleParam } from "./param.ts";
 
-/** acme/site has its own order: `?repo=acme/site` shows it, another repo the workspace's. */
-export function sampleRunnerOrder(repo: string | null): RunnerOrderResponse | RepoRunnerOrder {
+/** acme/site has its own order: `?repo=acme/site` shows it, another repo the workspace's. `?router=lite` is the one router config. */
+export function sampleRunnerOrder(
+  repo: string | null,
+  name: string | null = null,
+): RunnerOrderResponse | RepoRunnerOrder | RouterConfigOrder {
   const workspace = sampleWorkspaceOrder();
+  if (name === "lite")
+    return {
+      order: { steps: [{ key: "machine" }, { key: "github", limit: { percent: 100 } }] },
+      isDefault: false,
+      scope: "router",
+      name,
+      canEdit: true,
+    };
+  if (name) throw new Error(`No router config named ${name}`);
   if (repo === "acme/site")
     return {
       order: { steps: [{ key: "machine", runners: "shared" }, { key: "github" }] },
@@ -27,7 +39,11 @@ export function sampleRunnerOrder(repo: string | null): RunnerOrderResponse | Re
     };
   if (repo)
     return { ...workspace, scope: "workspace", repository: repo, repositoryId: 1, canEdit: true };
-  return { ...workspace, ownOrders: [{ repositoryId: 2, repository: "acme/site" }] };
+  return {
+    ...workspace,
+    ownOrders: [{ repositoryId: 2, repository: "acme/site" }],
+    routerConfigs: [{ name: "lite" }],
+  };
 }
 
 function sampleWorkspaceOrder(): RunnerOrderResponse {
@@ -51,6 +67,15 @@ function sampleWorkspaceOrder(): RunnerOrderResponse {
   if (sample === "boat" || sample === "no-boat" || sample === "boat-rejected")
     return {
       order: { steps: [{ key: "machine" }, { key: "boat" }, { key: "github" }] },
+      isDefault: false,
+    };
+  // A workspace with no runner cloud's GitHub App, using them through the balance only
+  // (?sample=balance-only).
+  if (sample === "balance-only")
+    return {
+      order: {
+        steps: [{ key: "groundbox" }, { key: "boat" }, { key: "machine" }, { key: "github" }],
+      },
       isDefault: false,
     };
   if (sample === "capped")
@@ -115,7 +140,7 @@ export function sampleRouterFreeMinutes(provider: FreeMinutesProvider): FreeMinu
       plan: "sponsored",
       balanceUsd: 50,
     };
-  return sampleFreeMinutes(provider, sample !== `no-${provider}`);
+  return sampleFreeMinutes(provider, sample !== `no-${provider}` && sample !== "balance-only");
 }
 
 /**

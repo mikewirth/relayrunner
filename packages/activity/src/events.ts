@@ -127,6 +127,9 @@ export const SKIP_REASONS = [
   // reached, so the Router skips that provider until a trial job goes through
   // (apps/api/src/routing/provider-spend-limits.ts; in the step's `providerSpendLimit`).
   "provider_spend_limit",
+  // RelayRunner turned off this method of using the provider for now (Admin › Providers): its
+  // subscription labels, a connected key, or the balance. The job goes to the next step.
+  "method_disabled",
 ] as const;
 export type SkipReason = (typeof SKIP_REASONS)[number];
 
@@ -164,6 +167,7 @@ export const MOVE_REASONS: Record<SkipReason, MoveReason | null> = {
   provider_refused: "limit",
   github_refused: "limit",
   provider_spend_limit: "limit",
+  method_disabled: null,
 };
 
 // Why RelayRunner retried a job: its runner failed it, not its own steps.
@@ -234,8 +238,9 @@ export type ProviderHeld = z.infer<typeof ProviderHeld>;
 // - not_installed: the provider's GitHub App isn't installed on the job's account.
 // - missed: a job of this repo waited a minute there with no runner; `retryAt` is when the next
 //   job may try it again.
+// - slow: the provider runs this repo's jobs, but left one waiting 10 minutes without starting it.
 export const ProviderAccess = z.object({
-  cause: z.enum(["not_installed", "missed"]),
+  cause: z.enum(["not_installed", "missed", "slow"]),
   retryAt: z.number().optional(),
 });
 export type ProviderAccess = z.infer<typeof ProviderAccess>;
@@ -346,7 +351,7 @@ export const RouteWalk = z.object({
       // provider_spend_limit: when the provider first refused a job for its spend limit, and when
       // the next trial goes.
       providerSpendLimit: z.object({ at: z.number(), retryAt: z.number() }).optional(),
-      // provider_unhealthy: how many jobs in a row weren't picked up, and when the next trial goes.
+      // provider_unhealthy: how many jobs in a row didn't start, and when the next trial goes.
       unhealthy: z.object({ misses: z.number(), retryAt: z.number() }).optional(),
       // machine_unhealthy: the machines that fit but keep failing jobs in setup.
       unhealthyMachines: z.array(MachineUnhealthy).optional(),
@@ -361,6 +366,9 @@ export const RouteWalk = z.object({
   notInOrder: z.array(z.enum(RUNNER_KEYS)),
   // The walk was the repo's own runner order, not the workspace's (#709).
   ownOrder: z.literal(true).optional(),
+  // The router config the relay asked for with `router`. With no steps walked, the workspace had
+  // no router config by that name.
+  router: z.string().optional(),
   ...relayInputsShape(),
 });
 export type RouteWalk = z.infer<typeof RouteWalk>;
@@ -429,19 +437,24 @@ export const ActivityEvent = z.discriminatedUnion("type", [
   }),
   // Someone changed a routing setting on the Router page or through an agent (`via`). Each holds the
   // new value. Actor: that person.
-  // The workspace's runner order, or one repo's own (`repository`, #709).
+  // The workspace's runner order, one repo's own (`repository`, #709), or a router config's (`router`).
   z.object({
     type: z.literal("settings.runner_order"),
     data: z.object({
       ...changeData,
       steps: z.array(runnerStepSchema),
       repository: z.string().optional(),
+      router: z.string().optional(),
     }),
   }),
-  // A repo went back to the workspace's runner order.
+  // A repo went back to the workspace's runner order (`repository`), or a router config went (`router`).
   z.object({
     type: z.literal("settings.runner_order_removed"),
-    data: z.object({ ...changeData, repository: z.string() }),
+    data: z.object({
+      ...changeData,
+      repository: z.string().optional(),
+      router: z.string().optional(),
+    }),
   }),
   // The size, in vCPUs, of auto jobs with no size of their own.
   z.object({
@@ -484,6 +497,22 @@ export const ActivityEvent = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("settings.provider_spend_reset"),
     data: z.object({ ...changeData, provider: z.string(), previousUsd: z.number() }),
+  }),
+  // An owner or admin disconnected a runner cloud: its steps left the runner orders named
+  // (null is the workspace's own), `firstJobs` auto jobs stopped trying it first, and `account`
+  // says whether a token or sign-in was deleted. Past jobs and synced usage stay.
+  z.object({
+    type: z.literal("settings.provider_disconnected"),
+    data: z.object({
+      ...changeData,
+      provider: z.string(),
+      // The workspace's order (null) and repos' own, by repository.
+      orders: z.array(z.string().nullable()),
+      // Router configs, by name.
+      routers: z.array(z.string()).optional(),
+      firstJobs: z.number(),
+      account: z.boolean(),
+    }),
   }),
   // Whether the Router skips hosted runner types that stop picking up jobs.
   z.object({

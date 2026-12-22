@@ -103,7 +103,7 @@ Namespace prices a minute in unit minutes, so a step counts its pay-as-you-go pr
 
 With Ubicloud connected on its provider page, a monthly cap on a Ubicloud step uses what Ubicloud billed the GitHub account this month when that's more than RelayRunner's own count. Ubicloud's invoice names the GitHub account on each line, so the bill covers that account's jobs, including ones you don't route, less its share of the monthly credit. It's read every hour. A one-time limit keeps RelayRunner's own count, since the invoice covers only this month.
 
-A GitHub-hosted step can have a monthly spend cap too. It uses what GitHub has billed the account for Actions this month, as GitHub's billing reports it. That covers every repo on the account, including ones you don't route, and GitHub's billing can lag behind by up to a couple of hours. If GitHub won't share the account's billing, the cap never blocks its jobs.
+A GitHub-hosted step can have a monthly spend cap too. It uses what GitHub has billed the account for Actions this month, as GitHub's billing reports it. That covers every repo on the account, including ones you don't route, and Actions storage past its included amount as well as minutes, and GitHub's billing can lag behind by up to a couple of hours. If GitHub won't share the account's billing, the cap never blocks its jobs.
 
 Put another step after a capped one, such as GitHub-hosted or your machines, so jobs past the cap still have somewhere to go.
 
@@ -117,7 +117,7 @@ A spend limit you set in Blacksmith itself works too: once Blacksmith refuses a 
 
 ## Relay limits
 
-Each workspace can route up to 600 relays a minute and 10,000 a day. Past either, until the next minute or midnight UTC, only a GitHub-hosted step already in your order takes jobs. Every other step skips them as past the workspace's relay limit. RelayRunner never adds GitHub-hosted to an order that leaves it out or turns it off, so without one those jobs fail fast with the reason. Owners and admins get an [email](/docs/dashboard/alerts). If your workflows need more, ask with **Feedback** in the dashboard.
+[Plans](/docs/reference/pricing) are based on relays, not minutes. Each workspace can route up to 600 relays a minute. The Free plan also stops at 10,000 a day. The Paid plan includes 25,000 a day, and your jobs keep routing past that. Past a limit, until the next minute or midnight UTC, only a GitHub-hosted step already in your order takes jobs. Every other step skips them as past the workspace's relay limit. RelayRunner never adds GitHub-hosted to an order that leaves it out or turns it off, so without one those jobs fail fast with the reason. Owners and admins get an [email](/docs/dashboard/alerts). To raise the daily limit, an owner or admin can upgrade under **Billing › Plan**. If you need more relays a minute, ask with **Feedback** in the dashboard.
 
 ## Boat's job-start limits
 
@@ -144,6 +144,21 @@ The same panel can send one job to a provider first. The rest of the order stays
 A repo can walk its own order instead of the workspace's. On the **Router** page, pick the repo from the menu above the order, then click **Give it its own order**. That copies the workspace's steps, which you can then change for that repo alone. Its jobs keep that order when the workspace's changes. **Use the workspace order** puts the repo back.
 
 Caps still count across the workspace, so a repo with its own order uses the same included minutes, free minutes and spend as every other repo. Owners, admins and anyone who can push to the repo can change its order. Agents can do the same by passing `repository` to `set_runner_order`, and undo it with `use_workspace_order`.
+
+## Router configs
+
+A workspace can keep router configs by name, such as `lite` with only free and included steps, or `standard` with paid fallbacks. Each one holds its own runner order. A job uses one when its relay asks for it with [`router`](/docs/reference/relay-inputs#which-router-config):
+
+```yaml
+with:
+  router: lite
+```
+
+That job walks the config's order instead of its repo's own or the workspace's, so a whole kind of job, such as low-value checks or agents' runs, can stay off paid steps without listing every free provider's label in each workflow. If the workspace has no config by that name, the relay fails with the reason instead of walking another order.
+
+To add one, pick **New router config** in the picker above the order on the Router page and give it a name. It starts with a copy of the workspace order, which you then change like any other. Pick it in the same menu to edit it later, or **Remove config** to delete it.
+
+Caps count across the workspace, as with a repo's own order. Owners and admins can add, change and remove router configs. Agents can do the same by passing `router` to `set_runner_order`, and remove one with `remove_router_config`. From a terminal, [`relayrunner order --router lite`](/docs/reference/cli#order) shows one, `order set --router lite` adds or replaces it, and `order remove --router lite` deletes it.
 
 ## Changes take effect at once
 

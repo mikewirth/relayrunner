@@ -43,7 +43,7 @@ const ROUTING_REASONS: Record<SkipReason | "not_in_order", string> = {
   minutes_limit: "over the minutes limit",
   minutes_runway: "minutes running out",
   minutes_unknown: "minutes unknown under a strict limit",
-  provider_unhealthy: "not picking up jobs",
+  provider_unhealthy: "not starting jobs",
   spend_limit: "over the spend limit",
   start_limit: "out of job starts",
   provider_held: "provider would hold it",
@@ -52,6 +52,7 @@ const ROUTING_REASONS: Record<SkipReason | "not_in_order", string> = {
   usage_limit: "past the workspace's relay limit",
   github_refused: "GitHub refusing jobs for billing",
   provider_spend_limit: "provider's own spend limit reached",
+  method_disabled: "not available through RelayRunner right now",
   not_in_order: "not in the runner order",
 };
 

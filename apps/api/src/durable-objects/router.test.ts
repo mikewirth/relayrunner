@@ -1,6 +1,8 @@
 import { relayInputs } from "@relayrunner/runner-order";
+import { LEASED_HOSTED_IDS } from "@relayrunner/providers/sandbox";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { Env } from "../env.ts";
+import { APP_CHECKED } from "../routing/provider-takeover.ts";
 import { createTestEnv } from "../testing.ts";
 import { memoryState } from "./test-state.ts";
 
@@ -123,6 +125,26 @@ describe("Router: jobs wait for a full machine", () => {
       .all()
       .then((r) => r.results);
     expect(issue).toEqual({ key: "usage-limit:w1", kind: "usage-limit" });
+  });
+
+  test("past the paid plan's soft daily limit, a job still runs on its usual step", async () => {
+    const { setWorkspacePlan } = await import("../workspace-plan.ts");
+    const { createDb } = await import("../db/index.ts");
+    await setWorkspacePlan(createDb(env.DB), "w1", {
+      plan: "paid",
+      endsAt: null,
+      operatorId: null,
+      reason: null,
+    });
+    const day = new Date().toISOString().slice(0, 10);
+    await state.ctx.storage.put("usage", { minute: 0, minuteCount: 0, day, dayCount: 25_000 });
+    running = 0;
+    expect(await router.route(job(1))).toMatchObject({ step: "machine" });
+    expect(await router.usage()).toMatchObject({ dayCount: 25_001, softLimitedDay: day });
+    expect(await router.usage()).not.toHaveProperty("limitedDay");
+    // The workspace isn't told its jobs were held back, since they weren't.
+    const issues = await env.DB.prepare("select key from health_issue").all();
+    expect(issues.results).toEqual([]);
   });
 
   test("relays that arrive together each count", async () => {
@@ -1178,6 +1200,25 @@ describe("Router: hosted providers that can't see the repo", () => {
     });
   });
 
+  test("every hosted provider with an adapter has its App checked, so it can fall to the balance", () => {
+    for (const id of LEASED_HOSTED_IDS) expect(APP_CHECKED).toContain(id);
+    expect(APP_CHECKED).toContain("boat");
+  });
+
+  test("a Boat job is skipped on the org without Boat's App", async () => {
+    await env.DB.prepare(
+      `update workspace set runner_order = '{"steps":[{"key":"boat"},{"key":"github"}]}' where id = 'w1'`,
+    ).run();
+    const boatJob = {
+      ...job(1),
+      ...relayInputs({ boat: ["boat-small"], github: ["ubuntu-latest"] }),
+    };
+    expect(await router.route(boatJob)).toMatchObject({
+      runner: "ubuntu-latest",
+      skipped: [{ key: "boat", reason: "provider_no_access", access: { cause: "not_installed" } }],
+    });
+  });
+
   test("GitHub not saying which Apps are installed never skips one", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     github.orgAppSlugs.mockRejectedValue(new Error("GET /orgs/acme/installations failed with 403"));
@@ -1198,6 +1239,28 @@ describe("Router: hosted providers that can't see the repo", () => {
       skipped: [],
       ownOrder: true,
     });
+  });
+
+  test("a relay that names an order walks it over the repo's own, and fails on a name not kept", async () => {
+    const now = Date.now();
+    await env.DB.prepare(
+      `insert into repo_runner_order (workspace_id, repository_id, repository, runner_order, updated_at) values ('w1', 2, 'acme/two', '{"steps":[{"key":"groundbox"}]}', ?1)`,
+    )
+      .bind(now)
+      .run();
+    await env.DB.prepare(
+      `insert into router_config (workspace_id, name, runner_order, updated_at) values ('w1', 'lite', '{"steps":[{"key":"github"}]}', ?1)`,
+    )
+      .bind(now)
+      .run();
+    expect(await router.route({ ...groundboxJob, repositoryId: 2, router: "lite" })).toMatchObject({
+      runner: "ubuntu-latest",
+      skipped: [],
+      router: "lite",
+    });
+    const missing = await router.route({ ...groundboxJob, router: "free" });
+    expect(missing).toMatchObject({ runner: null, skipped: [], router: "free" });
+    expect(missing.runner === null && missing.reason).toContain("no router config named `free`");
   });
 
   test("a provider refusing jobs at its spend limit is skipped until a trial goes through", async () => {
@@ -1242,13 +1305,51 @@ describe("Router: hosted providers that can't see the repo", () => {
     expect((await router.route({ ...groundboxJob, repositoryId: 2 })).runner).toBe(
       "groundbox-2vcpu",
     );
-    await router.providerPicked("groundbox", 1);
+    await router.providerPicked("groundbox", 1, Date.now() - 60_000);
     expect((await router.route(groundboxJob)).runner).toBe("groundbox-2vcpu");
+  });
+
+  test("a slow start keeps skipping the repo while older jobs start, and keeps it seen", async () => {
+    await router.providerPicked("groundbox", 1, Date.now() - 60_000);
+    await router.providerMissed("groundbox", 1, true);
+    expect(await router.providerSeen("groundbox", 1)).toBe(true);
+    // A job that queued before the miss starting there doesn't end it: it was in the backlog.
+    await router.providerPicked("groundbox", 1, Date.now() - 60_000);
+    expect(await router.route(groundboxJob)).toMatchObject({
+      runner: "ubuntu-latest",
+      skipped: [{ key: "groundbox", reason: "provider_no_access", access: { cause: "slow" } }],
+    });
+    // One that queued since does.
+    await router.providerPicked("groundbox", 1, Date.now());
+    expect((await router.route(groundboxJob)).runner).toBe("groundbox-2vcpu");
+  });
+
+  test("skipsProvider says whether a pick skips a provider's runner type for the repo", async () => {
+    const label = "blacksmith-2vcpu-ubuntu-2404";
+    expect(await router.skipsProvider("groundbox", "groundbox-2vcpu", 1)).toBe(false);
+    await router.providerMissed("groundbox", 1);
+    expect(await router.skipsProvider("groundbox", "groundbox-2vcpu", 1)).toBe(true);
+    expect(await router.skipsProvider("groundbox", "groundbox-2vcpu", 2)).toBe(false);
+    const now = Date.now();
+    const misses = [3, 2, 1].map((minutesAgo) => ({
+      key: "blacksmith" as const,
+      label,
+      queuedAt: now - minutesAgo * 60_000,
+      startedAt: null,
+      failedAt: now - minutesAgo * 60_000 + 5_000,
+      missed: true,
+    }));
+    await router.updateHealth(misses, now);
+    expect(await router.skipsProvider("blacksmith", label, 1)).toBe(true);
+    expect(await router.skipsProvider("blacksmith", "blacksmith-4vcpu-ubuntu-2404", 1)).toBe(false);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await router.providerSpendLimited("blacksmith", now);
+    expect(await router.skipsProvider("blacksmith", "blacksmith-4vcpu-ubuntu-2404", 1)).toBe(true);
   });
 
   test("a provider that picked up a job of the repo is seen there until it misses again", async () => {
     expect(await router.providerSeen("groundbox", 1)).toBe(false);
-    await router.providerPicked("groundbox", 1);
+    await router.providerPicked("groundbox", 1, Date.now());
     expect(await router.providerSeen("groundbox", 1)).toBe(true);
     expect(await router.providerSeen("groundbox", 2)).toBe(false);
     await router.providerMissed("groundbox", 1);

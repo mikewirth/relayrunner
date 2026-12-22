@@ -42,6 +42,13 @@ export interface Env extends AccessEnv {
   // Optional: a Slack incoming webhook for feedback alone (#relayrunner-feedback). Unset, feedback
   // goes to the ops Slack. A Worker secret.
   FEEDBACK_SLACK_WEBHOOK_URL?: string;
+  // Optional: the RelayRunner Ops Slack app's bot token and signing secret (Worker secrets), and the
+  // channel id it posts feedback to (wrangler.jsonc vars). With the token and channel set, feedback
+  // posts as the bot instead of through the webhook, and a ✅ on it marks it addressed
+  // (src/operator/slack-feedback.ts).
+  SLACK_BOT_TOKEN?: string;
+  SLACK_SIGNING_SECRET?: string;
+  FEEDBACK_SLACK_CHANNEL?: string;
   // Test accounts that aren't operators, left out of operator pings: GitHub user ids,
   // comma-separated (wrangler.jsonc vars).
   OPERATOR_PINGS_IGNORE_GITHUB_IDS?: string;
@@ -86,7 +93,7 @@ export interface Env extends AccessEnv {
   // One per runner a Provider API provider accepted, by its label: the online deadline, cancel
   // retries and usage reads (src/durable-objects/provider-runner.ts). Optional so tests run without.
   PROVIDER_RUNNER?: DurableObjectNamespace<ProviderRunner>;
-  // The mock Provider API provider (src/sandboxes/provider-api.ts, relayrunner/mock-provider): its
+  // The mock Provider API provider (src/providers/compute/provider-api.ts, relayrunner/mock-provider): its
   // HTTPS base URL (a var) and the key it issued RelayRunner (a secret). Unset turns it off.
   MOCK_PROVIDER_API_URL?: string;
   MOCK_PROVIDER_API_KEY?: string;

@@ -29,11 +29,13 @@ import { machineRoutes } from "./routes/machines/index.ts";
 import { meRoutes } from "./routes/me.ts";
 import { unsubscribeRoutes } from "./unsubscribe.ts";
 import { jobTimesRoutes } from "./routes/job-times.ts";
+import { overviewRoutes } from "./routes/overview.ts";
 import { signalRoutes } from "./routes/signals.ts";
 import { statusRoutes } from "./routes/status.ts";
 import { providerTrustRoutes } from "./providers/routes/provider-trust.ts";
 import { balanceRoutes } from "./routes/balance.ts";
 import { billingRoutes } from "./routes/billing.ts";
+import { slackRoutes } from "./routes/slack.ts";
 import { stripeRoutes } from "./routes/stripe.ts";
 import { providerRoutes } from "./providers/routes/providers.ts";
 import { providerAccountRoutes } from "./providers/routes/provider-account.ts";
@@ -96,6 +98,8 @@ app.route("/admin/webhooks", adminWebhookRoutes);
 app.route("/ops", opsRoutes);
 // Stripe's webhook: signed by Stripe, so no session; it opens D1 itself.
 app.route("/stripe", stripeRoutes);
+// Slack's Events API for the RelayRunner Ops app: signed by Slack, so no session; it opens D1 itself.
+app.route("/slack", slackRoutes);
 
 // Everything below sees c.var.auth, c.var.user and c.var.session, and the provider list
 // (withCatalog).
@@ -108,6 +112,7 @@ app.route("/activity", activityRoutes);
 app.route("/usage", usageRoutes);
 app.route("/billing", billingRoutes);
 app.route("/balance", balanceRoutes);
+app.route("/overview", overviewRoutes);
 app.route("/signals", signalRoutes);
 app.route("/job-times", jobTimesRoutes);
 app.route("/runs", runRoutes);

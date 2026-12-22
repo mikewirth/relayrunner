@@ -8,12 +8,15 @@ import { createDb, type Db } from "./db/index.ts";
 import type { Env } from "./env.ts";
 import { purgeOldJobTimings } from "./ingest/job-timings.ts";
 import { rebuildJobCounts } from "./ingest/job-counts.ts";
-import { rebuildRunnerWaits, RUNNER_WAITS_HOUR } from "./ingest/runner-waits.ts";
+import { enqueueJobRollups, JOB_ROLLUP_DIRTY_HOUR } from "./ingest/job-rollup.ts";
+import { applyMark, markRecentDaysDirty } from "./ingest/job-rollup-dirty.ts";
+import { rebuildRunnerWaits, runnerWaitsDay } from "./ingest/runner-waits.ts";
 import { loadCatalog } from "./providers/catalog/provider-catalog.ts";
 import { sendOperatorDigests } from "./operator/operator-digest.ts";
 import { enqueueWeeklyDigests } from "./reports/weekly-digest.ts";
 import { handleOperatorPingBatch, sendOperatorPings } from "./operator/operator-pings.ts";
 import { pingOutsizedWorkspaces } from "./operator/outsized-workspaces.ts";
+import { pingWaitingWorkspaces } from "./operator/waiting-workspaces.ts";
 import { OPERATOR_PINGS_QUEUE, type OperatorPingMessage } from "./operator/ping-queue.ts";
 import { sendProductEvents } from "./operator/product-events.ts";
 import { checkPrices } from "./providers/prices/price-check.ts";
@@ -44,6 +47,7 @@ import { handleJobLogBatch, JOB_LOG_QUEUE, type JobLogMessage } from "./telemetr
 import { handleWebhookBatch } from "./ingest/webhook-queue.ts";
 import { wellKnown } from "./auth/well-known.ts";
 import { sweepHolds } from "./holds.ts";
+import { runAutoTopUps } from "./auto-top-up.ts";
 
 export { ContainerRunner } from "./durable-objects/container-runner.ts";
 export { BlacksmithSyncer } from "./durable-objects/blacksmith-syncer.ts";
@@ -105,14 +109,15 @@ export default {
   // (src/routing/provider-health.ts), and post the
   // window's rolled-up operator pings to Slack (src/operator/operator-pings.ts) and its product events to PostHog
   // (src/operator/product-events.ts), check shared runners and unroutable jobs for their
-  // workspace's alerts (src/alerts), then send the health alerts that are due. Hourly: alert when
+  // workspace's alerts (src/alerts), then send the health alerts that are due. Early each day it also
+  // rebuilds the last days' runner waits (src/ingest/runner-waits.ts). Hourly: alert when
   // webhook dead letters pile up, drop job timings, workflow runs and Activity rows past retention, reconcile
   // which orgs installed the Spend App (src/github/spend-app.ts) and which enterprises installed the App
   // (src/github/enterprise.ts), and queue a sync of each connected
   // provider account and drop its old usage (src/providers/connections/provider-sync.ts), drop expired cached AI
   // answers (src/ingest/retention.ts), release balance holds no lease closed (src/holds.ts),
   // and queue each installation's
-  // signals (src/reports/signals.ts), and save new actions/runner releases (src/machines/runner-releases.ts). Daily: check providers' price pages
+  // signals (src/reports/signals.ts) and job rollup (src/ingest/job-rollup.ts), and save new actions/runner releases (src/machines/runner-releases.ts). Daily: check providers' price pages
   // (src/providers/prices/price-check.ts), post the operator digests to Slack (src/operator/operator-digest.ts),
   // and on Mondays queue each workspace's weekly CI digest email (src/reports/weekly-digest.ts).
   async scheduled(controller, env) {
@@ -120,6 +125,7 @@ export default {
     const db = createDb(env.DB);
     const archive = { jobs: env.CI_JOBS_ARCHIVE, runs: env.CI_RUNS_ARCHIVE };
     await loadCatalog(db);
+    const waitsDay = runnerWaitsDay(at);
     const tasks: Record<string, Promise<unknown>> = controller.cron === USAGE_CRON
       ? {
           ...healthAlertTasks(env, db, at),
@@ -128,8 +134,10 @@ export default {
           settleUnfinishedJobs: settleUnfinishedJobs(env, at.getTime()),
           sendOperatorPings: sendOperatorPings(env, at),
           pingOutsizedWorkspaces: pingOutsizedWorkspaces(env, db, at),
+          pingWaitingWorkspaces: pingWaitingWorkspaces(env, db, at),
           sendProductEvents: sendProductEvents(env, at),
           sweepProviderHealth: sweepProviderHealth(env, at.getTime()),
+          ...(waitsDay !== null && { rebuildRunnerWaits: rebuildRunnerWaits(db, waitsDay) }),
         }
       : controller.cron === PRICE_CRON
         ? { checkPrices: checkPrices(env, at) }
@@ -142,10 +150,6 @@ export default {
               checkDeadLetterGrowth: checkDeadLetterGrowth(env),
               purgeOldJobTimings: purgeOldJobTimings(db, at.getTime(), archive),
               rebuildJobCounts: rebuildJobCounts(db, at.getTime()),
-              // Rebuilds whole days before today, so once a day is enough.
-              ...(at.getUTCHours() === RUNNER_WAITS_HOUR && {
-                rebuildRunnerWaits: rebuildRunnerWaits(db, at.getTime()),
-              }),
               purgeOldWorkflowRuns: purgeOldWorkflowRuns(db, at.getTime(), archive),
               purgeOldActivity: purgeOldActivity(db),
               syncSpendInstallations: syncSpendInstallations(env, at),
@@ -154,7 +158,14 @@ export default {
               purgeOldProviderUsage: purgeOldProviderUsage(db, at),
               purgeExpiredAiAnswers: purgeExpiredAiAnswers(db, at.getTime()),
               sweepHolds: sweepHolds(db, at.getTime()),
+              // Backstop for refills a missed check left due (src/auto-top-up.ts).
+              runAutoTopUps: runAutoTopUps(env, db),
               enqueueSignalRollups: enqueueSignalRollups(env),
+              // Once a day, the last days are built again in case a writer changed them unmarked.
+              enqueueJobRollups: (at.getUTCHours() === JOB_ROLLUP_DIRTY_HOUR
+                ? applyMark(markRecentDaysDirty(db, at.getTime()))
+                : Promise.resolve()
+              ).then(() => enqueueJobRollups(env, at.getTime())),
               checkIntegrations: checkIntegrations(env, db, at),
               syncRunnerReleases: releasesToken(env, db).then((token) =>
                 syncRunnerReleases(db, token),

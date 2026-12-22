@@ -23,6 +23,7 @@ import {
   BATCH_RELAY_TEXT,
   GITHUB_REFUSED_TEXT,
   providerSpendLimitText,
+  methodDisabledText,
   RUNNER_LABELS,
   type RunnerKey,
 } from "@relayrunner/runner-order";
@@ -97,7 +98,7 @@ function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
     case "not_provider_label":
       return `not a ${RUNNER_LABELS[key]} label`;
     case "provider_unhealthy":
-      return `${runnerOf(walk, key)} isn't picking up jobs`;
+      return `${runnerOf(walk, key)} isn't starting jobs`;
     case "spend_limit":
       return step.spend
         ? `${step.spend.account} past its ${dollars(step.spend.limitUsd)} ${RUNNER_LABELS[key]} limit`
@@ -113,8 +114,10 @@ function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
     case "provider_refused":
       return refusedShort(RUNNER_LABELS[key], step.refused?.outcome);
     case "provider_no_access":
-      return step.access?.cause === "not_installed"
-        ? `${RUNNER_LABELS[key]}'s app isn't installed`
+      if (step.access?.cause === "not_installed")
+        return `${RUNNER_LABELS[key]}'s app isn't installed`;
+      return step.access?.cause === "slow"
+        ? `${RUNNER_LABELS[key]} slow to start jobs`
         : `${RUNNER_LABELS[key]} can't see this repo`;
     case "no_size":
       return noSizeText(key, step.vcpus, step.platform);
@@ -124,6 +127,8 @@ function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
       return "GitHub refusing jobs for billing";
     case "provider_spend_limit":
       return `${RUNNER_LABELS[key]} spend limit reached`;
+    case "method_disabled":
+      return `${RUNNER_LABELS[key]} not available right now`;
     case "usage_limit":
       return step.usage?.window === "minute"
         ? "past the workspace's relays-a-minute limit"
@@ -175,7 +180,7 @@ function longSkip(walk: RouteWalk, step: SkippedStep): string {
       return `${key} ${notProviderLabelText(key, walk[key])}`;
     case "provider_unhealthy": {
       const jobs = step.unhealthy ? `the last ${step.unhealthy.misses} jobs` : "recent jobs";
-      return `${jobs} on ${runnerOf(walk, key)} weren't picked up, so the Router is skipping it for now`;
+      return `${jobs} on ${runnerOf(walk, key)} didn't start, so the Router is skipping it for now`;
     }
     case "spend_limit":
       return spendText(RUNNER_LABELS[key], step.spend);
@@ -199,6 +204,8 @@ function longSkip(walk: RouteWalk, step: SkippedStep): string {
       return `${GITHUB_REFUSED_TEXT}, so the Router skips GitHub until a trial job goes through`;
     case "provider_spend_limit":
       return `${providerSpendLimitText(RUNNER_LABELS[key])}, so the Router skips it until a trial job goes through`;
+    case "method_disabled":
+      return `${methodDisabledText(RUNNER_LABELS[key])}, so the job went to the next runner`;
     case "not_configured":
       return `the relay doesn't set ${key}`;
   }
@@ -270,8 +277,9 @@ export function walkLines(walk: RouteWalk, runner: string | null): WalkLine[] {
   return lines;
 }
 
-/** The order the pick walked: the repo's own (#709), or the workspace's. */
+/** The order the pick walked: its relay's router config's, the repo's own (#709), or the workspace's. */
 export function orderName(walk: RouteWalk, short = true) {
+  if (walk.router) return `the ${walk.router} router config's order`;
   if (walk.ownOrder) return short ? "this repo's order" : "this repo's own runner order";
   return short ? "your order" : "your runner order";
 }

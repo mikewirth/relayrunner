@@ -1,10 +1,6 @@
 // Provider API v1 money rules that aren't a price: the decimal strings usage and prices travel as,
-// exact amounts from them, the rates RelayRunner offers a provider in `accept`, and the billable
-// bound B on a lease's usage. The contract lives in /mnt/project-files/provider-api-v1/contract-v1.md
-// until the partner guide replaces it.
-import { RATES } from "./prices.ts";
-import { sellPrice } from "./sell-price.ts";
-import { costPrice } from "./cost-price.ts";
+// exact amounts from them, and the billable bound B on a lease's usage. The contract lives in
+// providers/api and the partner guide (apps/site docs/providers/provider-api.md).
 
 /** A quantity or price as the contract writes it: no sign, no exponent, at most 12 decimals. */
 export const DECIMAL = /^\d+(\.\d{1,12})?$/;
@@ -48,36 +44,24 @@ export function amountMicros(quantity: string, microsPerMinute: number): number 
   return Number((numerator * 2n + denominator) / (denominator * 2n));
 }
 
-// [CONFIRM] Price file caps for routed rates: a provider's minimum and increment can't be longer.
+// [CONFIRM] Price file caps for routed prices: a provider's minimum and increment can't be longer.
 export const ROUTED_MINIMUM_SECONDS = 300;
 export const ROUTED_INCREMENT_SECONDS = 60;
 // Seconds RelayRunner adds to a lease's own time before the bound, for boot and teardown.
 export const BOUND_GRACE_SECONDS = 120;
 
-/** How a provider bills one rate: the shortest charge and the step it rounds up to. */
+/** How a provider bills one listed price: the shortest charge and the step it rounds up to. */
 export interface BillingTerms {
   minimumSeconds: number;
   incrementSeconds: number;
 }
 
-// Terms RelayRunner knows from a provider's price file. A rate with none is bounded at the caps,
-// the most any routed rate may use.
-const TERMS: Record<string, BillingTerms> = {
-  // https://github.com/relayrunner/mock-provider/blob/main/src/rates.ts: 60 s minimum, per second.
-  mock: { minimumSeconds: 60, incrementSeconds: 1 },
-};
-
-export function billingTerms(provider: string): BillingTerms {
-  return (
-    TERMS[provider] ?? {
-      minimumSeconds: ROUTED_MINIMUM_SECONDS,
-      incrementSeconds: ROUTED_INCREMENT_SECONDS,
-    }
-  );
-}
-
 const roundUp = (seconds: number, step: number) =>
   step > 0 ? Math.ceil(seconds / step) * step : Math.ceil(seconds);
+
+/** The seconds a provider bills for `seconds` of use: at least the minimum, rounded up to the increment. */
+export const billableSeconds = (seconds: number, terms: BillingTerms) =>
+  roundUp(Math.max(terms.minimumSeconds, seconds), terms.incrementSeconds);
 
 /**
  * Bound B: the most seconds per allocated unit a lease can owe.
@@ -100,17 +84,4 @@ export function boundSeconds(input: {
     terms.incrementSeconds,
   );
   return Math.min(own, ceiling);
-}
-
-/**
- * The rates RelayRunner offers in a POST's `accept`: the provider's per-machine rates that have
- * both a cost and a sell price on `day`, so whichever it picks can be bought and sold. v1 sends
- * compute only, as item `machine`.
- */
-export function acceptRates(provider: string, day: string): string[] {
-  return Object.entries((RATES as Record<string, Record<string, string>>)[provider] ?? {})
-    .filter(([, unit]) => unit === "runner")
-    .map(([rate]) => rate)
-    .filter((rate) => sellPrice(provider, rate, day) && costPrice(provider, rate, day))
-    .sort();
 }

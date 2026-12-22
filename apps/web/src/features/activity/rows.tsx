@@ -54,6 +54,8 @@ import { minutes, money, type FreeCheckSavings } from "@/lib/usage";
 import { typeLabel } from "@/lib/job-types";
 import { failureText, jobNames, walkSummary } from "@/lib/route-walk";
 import { formatDateTime } from "@/lib/time-zone";
+import { plural } from "@/lib/job-times";
+import { ordersText } from "@/features/provider/disconnect";
 
 const usd = (amount: number) =>
   amount.toLocaleString("en-US", { style: "currency", currency: "USD" });
@@ -123,12 +125,18 @@ function memberSentence(item: ActivityItem) {
 function settingsSentence(item: ActivityItem) {
   switch (item.type) {
     case "settings.runner_order": {
-      const { repository, steps } = item.data;
-      const order = repository ? `${repository}'s runner order` : "the runner order";
+      const { repository, router, steps } = item.data;
+      const order = router
+        ? `the ${router} router config's order`
+        : repository
+          ? `${repository}'s runner order`
+          : "the runner order";
       return `set ${order} to ${steps.map(stepText).join(", then ")}`;
     }
     case "settings.runner_order_removed":
-      return `put ${item.data.repository} back on the workspace's runner order`;
+      return item.data.router
+        ? `removed the ${item.data.router} router config`
+        : `put ${item.data.repository} back on the workspace's runner order`;
     case "settings.auto_size":
       return `set the default size for auto jobs to ${item.data.size} vCPU`;
     case "settings.job_size": {
@@ -159,6 +167,17 @@ function settingsSentence(item: ActivityItem) {
       const { provider, previousUsd } = item.data;
       const name = RUNNER_LABELS[provider as keyof typeof RUNNER_LABELS] ?? provider;
       return `reset ${name} spend to $0 for its one-time limit (it had been ${money(previousUsd)})`;
+    }
+    case "settings.provider_disconnected": {
+      const { provider, orders, routers, firstJobs, account } = item.data;
+      const name = RUNNER_LABELS[provider as keyof typeof RUNNER_LABELS] ?? provider;
+      const from = ordersText(orders, routers);
+      const parts = [
+        ...(from ? [`took it out of ${from}`] : []),
+        ...(firstJobs > 0 ? [`stopped ${plural(firstJobs, "job")} trying it first`] : []),
+        ...(account ? ["deleted its token"] : []),
+      ];
+      return parts.length ? `disconnected ${name}: ${parts.join(", ")}` : `disconnected ${name}`;
     }
     case "settings.skip_unhealthy":
       return item.data.enabled
@@ -253,6 +272,7 @@ const EVENT_ICONS = {
   "settings.ai": Sparkles,
   "settings.ai_answers_deleted": Trash2,
   "settings.provider_spend_reset": RotateCcw,
+  "settings.provider_disconnected": Unplug,
   "settings.skip_unhealthy": SkipForward,
   "settings.agent_writes": Bot,
   "settings.agent_platform": Bot,

@@ -11,7 +11,15 @@ import {
   SPEND_LIMIT_PROVIDERS,
 } from "@relayrunner/runner-order";
 import { z } from "zod";
-import { answer, findNamed, repositoryArg, type ToolContext, workspaceArg } from "./context.ts";
+import {
+  answer,
+  cloudArg,
+  findNamed,
+  routerNameArg,
+  repositoryArg,
+  type ToolContext,
+  workspaceArg,
+} from "./context.ts";
 
 // Tools that change a workspace's routing settings, each through the same API route the dashboard
 // uses, so the API checks the person's role and logs the change in Activity with the agent's name.
@@ -95,11 +103,14 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
     "set_runner_order",
     {
       title: "Set runner order",
-      description: `Replaces the workspace's runner order with \`steps\`, top to bottom, or with \`repository\` gives that repository its own order (repositories with their own keep it when the workspace's changes). Read it first with get_runner_order (with the same \`repository\`) and pass its \`version\`: if someone changed it since, this fails and you read it again. A provider left out never gets jobs. Answers the new order, its version and the previous order. The workspace's order needs an owner or admin; a repository's, also anyone who can push to it. ${ALLOW_CHANGES}`,
+      description: `Replaces the workspace's runner order with \`steps\`, top to bottom, or with \`repository\` gives that repository its own order (repositories with their own keep it when the workspace's changes), or with \`router\` adds or replaces that router config's order, which relays ask for with \`router: <name>\`. Read it first with get_runner_order (with the same \`repository\` or \`router\`) and pass its \`version\`, or 'new' for a router config that doesn't exist yet: if someone changed it since, this fails and you read it again. A provider left out never gets jobs. Answers the new order, its version and the previous order. The workspace's order and router configs need an owner or admin; a repository's, also anyone who can push to it. ${ALLOW_CHANGES}`,
       inputSchema: z.object({
         workspace: workspaceArg,
         repository: repositoryArg,
-        version: z.string().describe("The version get_runner_order answered."),
+        router: routerNameArg,
+        version: z
+          .string()
+          .describe("The version get_runner_order answered, or 'new' for a new router config."),
         steps: z
           .array(runnerStepSchema)
           .min(1)
@@ -109,9 +120,26 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
       }),
       annotations: CHANGES,
     },
-    ({ workspace, repository, version, steps }) =>
+    ({ workspace, repository, router, version, steps }) =>
       answer(async () => {
-        return put(workspace, "runner-order", { steps, version }, { repo: repository });
+        return put(workspace, "runner-order", { steps, version }, { repo: repository, router });
+      }),
+  );
+
+  server.registerTool(
+    "remove_router_config",
+    {
+      title: "Remove a router config",
+      description: `Removes one of the workspace's router configs. Relays that ask for it with \`router: <name>\` fail from then on, until it's added again (set_runner_order with \`router\`). Read it first with get_runner_order and tell the person. Owners and admins. Answers the order that went. ${ALLOW_CHANGES}`,
+      inputSchema: z.object({
+        workspace: workspaceArg,
+        router: z.string().describe("The router config's name, such as 'lite'."),
+      }),
+      annotations: CHANGES,
+    },
+    ({ workspace, router }) =>
+      answer(async () => {
+        return request(route(workspace, "runner-order"), { method: "DELETE", query: { router } });
       }),
   );
 
@@ -131,6 +159,30 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
     ({ workspace, provider }) =>
       answer(async () => {
         return request(route(workspace, `spend-totals/${provider}/reset`), { method: "POST" });
+      }),
+  );
+
+  server.registerTool(
+    "disconnect_provider",
+    {
+      title: "Disconnect a provider",
+      description: `Disconnects a runner cloud the workspace no longer uses: its steps leave the workspace's runner order and every repository's own, auto jobs set to try it first go back to the order as it is, and the token or sign-in kept for it is deleted. Past jobs, reports and synced usage stay. Jobs whose relay names its labels stop going there (pinnedJobs; with only: true the job can't route until its relay changes). Its GitHub App stays installed until someone uninstalls it on GitHub, so jobs that name its labels in runs-on directly still run there. Refused (PROVIDER_LAST_STEP) while it's the only step turned on in an order. Call with preview: true first to see what would change, and tell the person. Owners and admins. A token has to be connected again in the dashboard to undo. ${ALLOW_CHANGES}`,
+      inputSchema: z.object({
+        workspace: workspaceArg,
+        provider: cloudArg.describe(
+          "The provider's id, as in the runner order. Not 'machine' or 'github'.",
+        ),
+        preview: z
+          .boolean()
+          .optional()
+          .describe("true answers what would change and changes nothing."),
+      }),
+      annotations: CHANGES,
+    },
+    ({ workspace, provider, preview }) =>
+      answer(async () => {
+        const path = route(workspace, `providers/${provider}/disconnect`);
+        return preview ? request(path) : request(path, { method: "POST" });
       }),
   );
 
