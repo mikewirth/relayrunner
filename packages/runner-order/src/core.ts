@@ -118,13 +118,20 @@ export const FREE_MINUTES: Record<FreeMinutesProvider, number> = {
 export const minutesLimitOf = (step: RunnerStep) => ("limit" in step ? step.limit : undefined);
 
 /**
- * Whether a step's minutes limit is strict: it also passes jobs on while the usage is unknown or
- * older than STALE_MINUTES_HOURS.
+ * Whether a step's minutes limit is strict: it also passes jobs on while the usage is unknown, or
+ * its last count is older than STALE_MINUTES_HOURS.
  */
 export const isStrictLimit = (step: RunnerStep) => minutesLimitOf(step)?.strict === true;
 
 /** How old a minutes count may be before a strict limit stops trusting it. */
 export const STALE_MINUTES_HOURS = 6;
+
+/**
+ * Whether a strict limit still trusts a count last read at `readAt` (ISO). A read that failed since
+ * doesn't matter: the poll tries again, and until then the last count is the best there is.
+ */
+export const isFreshCount = (readAt: string | null, now: number) =>
+  readAt !== null && now - Date.parse(readAt) <= STALE_MINUTES_HOURS * 60 * 60_000;
 
 /** How the dashboard names each provider. */
 export const RUNNER_LABELS = byRunnerKey((key) =>

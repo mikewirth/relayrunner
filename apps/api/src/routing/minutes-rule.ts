@@ -11,8 +11,9 @@
 // (src/providers/minutes/blacksmith-minutes.ts).
 //
 // A usage that can't be read (no quota, not read yet, a read error) never blocks a step, unless its
-// limit is strict: then the step passes the job on until a fresh count says there's room.
-import { type MinutesLimit, STALE_MINUTES_HOURS } from "@relayrunner/runner-order";
+// limit is strict: then the step goes by the last count for STALE_MINUTES_HOURS, so one failed read
+// doesn't move jobs, and passes the job on after that until a fresh count says there's room.
+import { isFreshCount, type MinutesLimit } from "@relayrunner/runner-order";
 
 /** What a minutes limit reads: a GitHub account's usage (AccountUsage), or Blacksmith's. */
 export interface MinutesUsage {
@@ -50,12 +51,10 @@ export interface MinutesUnknown {
   readAt: string | null;
 }
 
-const STALE_MS = STALE_MINUTES_HOURS * 60 * 60_000;
-
 /**
  * Null when the step may take the job, or why it can't. An account whose usage isn't available
- * (no quota, not read yet, a read error) or is stale only blocks a strict limit: otherwise a
- * missing number shouldn't stall CI.
+ * (no quota, not read yet, a read error) only blocks a strict limit, and only once its last count
+ * is stale: otherwise a missing number shouldn't stall CI.
  */
 export function minutesCheck(
   usage: MinutesUsage | null,
@@ -63,14 +62,20 @@ export function minutesCheck(
   now = Date.now(),
 ): MinutesSkip | MinutesUnknown | null {
   const { percent, strict } = limit;
-  const readAt = usage?.readAt;
-  // A count that's old still counts for a plain limit: it only ever undercounts.
-  const stale =
-    strict &&
-    (readAt === null || (readAt !== undefined && !(now - Date.parse(readAt) <= STALE_MS)));
-  if (!usage || usage.status !== "ok" || !usage.quotaMinutes || stale)
+  // A strict limit goes by the count's age, whether or not a read failed since. A plain limit goes by
+  // the last read: an old count still counts, since it only ever undercounts.
+  const known =
+    strict && usage?.readAt !== undefined
+      ? isFreshCount(usage.readAt, now)
+      : usage?.status === "ok";
+  if (!usage?.quotaMinutes || !known)
     return strict
-      ? { reason: "minutes_unknown", account: usage?.accountLogin ?? "", readAt: readAt ?? null }
+      ? {
+          reason: "minutes_unknown",
+          account: usage?.accountLogin ?? "",
+          // Without a quota there's no count to go by, however recent the read.
+          readAt: (usage?.quotaMinutes && usage.readAt) || null,
+        }
       : null;
   const { usedMinutes, quotaMinutes, burnRatePerHour, accountLogin } = usage;
   const skip = { account: accountLogin, usedMinutes, quotaMinutes, percent, burnRatePerHour };

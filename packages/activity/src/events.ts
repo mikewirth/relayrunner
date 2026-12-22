@@ -75,7 +75,7 @@ export const SKIP_REASONS = [
   // A GitHub step with a minutes limit: under the limit, but fewer quota minutes are left than
   // about two hours of the account's recent burn, which billing's lag could use up (#117).
   "minutes_runway",
-  // A step with a strict minutes limit: the usage it checks couldn't be read, or its last read is
+  // A step with a strict minutes limit: the usage it checks was never read, or its last read is
   // more than STALE_MINUTES_HOURS old, so the step passes the job on rather than guess (in the
   // step's `unknownMinutes`).
   "minutes_unknown",

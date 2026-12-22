@@ -12,6 +12,7 @@ import {
   isOneTimeLimit,
   isFreeMinutesProvider,
   isStrictLimit,
+  isFreshCount,
   STALE_MINUTES_HOURS,
   MACHINE_RUNNER_NOUNS,
   machineRunnersOf,
@@ -52,10 +53,10 @@ export type RoutePreview = {
   next: { title: string; why: string } | null;
 };
 
-/** The account whose minutes are furthest along, as a share of its quota. */
-export function mostUsed(accounts: AccountUsage[]) {
+/** The account whose minutes are furthest along, as a share of its quota, of those `judged`. */
+export function mostUsed(accounts: AccountUsage[], judged = hasQuota) {
   let worst: { account: AccountUsage; percent: number } | null = null;
-  for (const account of accounts.filter(hasQuota)) {
+  for (const account of accounts.filter(judged)) {
     const percent = usedPercent({
       usedMinutes: account.usedMinutes,
       quotaMinutes: account.quotaMinutes!,
@@ -136,13 +137,6 @@ function minutesVerdict(
 
 const APP_MISSING = "Skipped · app not installed";
 const USAGE_UNKNOWN = "Skipped · usage unknown";
-
-/**
- * Like the Router's minutesCheck: a strict limit doesn't trust a count read more than
- * STALE_MINUTES_HOURS ago, or one never read.
- */
-const staleRead = (readAt: string | null, now: Date) =>
-  readAt === null || now.getTime() - Date.parse(readAt) > STALE_MINUTES_HOURS * 60 * 60_000;
 
 const unknownText = (label: string) =>
   `${label}'s usage can't be read or is over ${STALE_MINUTES_HOURS} hours old, so its strict limit skips it`;
@@ -232,16 +226,26 @@ export function previewRoute(
       reason = accessText(label, { cause: "not_installed" });
       skip = APP_MISSING;
     } else if (step.key === "github" && step.limit) {
-      if (isStrictLimit(step) && (!worst || staleRead(worst.account.readAt, now))) {
+      // Like the Router's minutesCheck: a strict limit goes by the last count's age, whether or not a
+      // read failed since.
+      const strict = isStrictLimit(step);
+      const judged = strict
+        ? mostUsed(
+            accounts,
+            ({ quotaMinutes, readAt }) =>
+              quotaMinutes !== null && isFreshCount(readAt, now.getTime()),
+          )
+        : worst;
+      if (strict && !judged) {
         takes = false;
         reason = unknownText(label);
         skip = USAGE_UNKNOWN;
-      } else if (!worst) reason = "No minutes quota to check against, so GitHub takes it";
+      } else if (!judged) reason = "No minutes quota to check against, so GitHub takes it";
       else {
-        const who = many ? `${worst.account.accountLogin} has used` : "Used";
-        const quota = worst.account.quotaMinutes!;
+        const who = many ? `${judged.account.accountLogin} has used` : "Used";
+        const quota = judged.account.quotaMinutes!;
         const check = minutesVerdict(
-          { ...worst.account, quotaMinutes: quota },
+          { ...judged.account, quotaMinutes: quota },
           step.limit.percent,
           until,
         );
@@ -262,7 +266,8 @@ export function previewRoute(
       // Only Blacksmith's count lags, behind its hourly sync; the others are read when asked.
       if (
         isStrictLimit(step) &&
-        (!counted(count) || (step.key === "blacksmith" && staleRead(count.syncedAt, now)))
+        (!counted(count) ||
+          (step.key === "blacksmith" && !isFreshCount(count.syncedAt, now.getTime())))
       ) {
         takes = false;
         reason = unknownText(label);

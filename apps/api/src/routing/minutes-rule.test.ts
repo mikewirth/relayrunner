@@ -37,12 +37,12 @@ describe("minutesCheck", () => {
       account: "",
       readAt: null,
     });
-    expect(minutesCheck(usage({ status: "not_available" }), strict, NOW)).toMatchObject({
-      reason: "minutes_unknown",
-      account: "acme",
-    });
+    expect(
+      minutesCheck(usage({ status: "not_available", readAt: undefined }), strict, NOW),
+    ).toEqual({ reason: "minutes_unknown", account: "acme", readAt: null });
     expect(minutesCheck(usage({ quotaMinutes: null }), strict, NOW)).toMatchObject({
       reason: "minutes_unknown",
+      readAt: null,
     });
     expect(minutesCheck(usage({ readAt: null }), strict, NOW)).toMatchObject({
       reason: "minutes_unknown",
@@ -59,6 +59,19 @@ describe("minutesCheck", () => {
       account: "acme",
       readAt: new Date(NOW - 7 * HOUR).toISOString(),
     });
+  });
+
+  test("a strict limit goes by the last count for six hours after a read fails", () => {
+    const strict = { percent: 80, strict: true } as const;
+    const failed = (hours: number, usedMinutes = 1000) =>
+      usage({
+        status: "not_available",
+        usedMinutes,
+        readAt: new Date(NOW - hours * HOUR).toISOString(),
+      });
+    expect(minutesCheck(failed(1), strict, NOW)).toBeNull();
+    expect(minutesCheck(failed(1, 1700), strict, NOW)).toMatchObject({ reason: "minutes_limit" });
+    expect(minutesCheck(failed(7), strict, NOW)).toMatchObject({ reason: "minutes_unknown" });
   });
 
   test("a strict limit trusts a count that is always current", () => {

@@ -123,6 +123,17 @@ describe("previewRoute", () => {
     expect(fresh.steps[0]?.state).toBe("next");
     const stale = previewRoute(github, [], readAt("2026-11-30T03:00:00Z"), {}, { now });
     expect(stale.steps[0]).toEqual(skipped);
+    // A read that failed since goes by the last count, for as long as it's fresh.
+    const failed = (iso: string) =>
+      readAt(iso).map((account) => ({
+        ...account,
+        status: "not_available" as const,
+        reason: "error" as const,
+      }));
+    const kept = previewRoute(github, [], failed("2026-11-30T11:00:00Z"), {}, { now });
+    expect(kept.steps[0]?.state).toBe("next");
+    const old = previewRoute(github, [], failed("2026-11-30T03:00:00Z"), {}, { now });
+    expect(old.steps[0]).toEqual(skipped);
     const blacksmith = [
       { key: "blacksmith" as const, limit: { percent: 80, strict: true as const } },
     ];

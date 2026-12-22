@@ -24,6 +24,8 @@ import {
   hasMinutesLimit,
   hasSpendLimit,
   isFreeMinutesProvider,
+  isStrictLimit,
+  STALE_MINUTES_HOURS,
   MACHINE_RUNNER_LABELS,
   MACHINE_RUNNERS,
   type MachineRunners,
@@ -735,7 +737,7 @@ function StepRow({
   const byBalance = method === "balance";
   const warning =
     (limited && isFreeMinutesProvider(step.key) && !byBalance
-      ? freeMinutesWarning(step.key, free)
+      ? freeMinutesWarning(step.key, free, isStrictLimit(step))
       : null) ?? (tokenRejected ? rejectedTokenWarning(step.key) : null);
   const account = githubAccount(accounts);
   const unapplied =
@@ -744,7 +746,11 @@ function StepRow({
     account &&
     account.status !== "ok" &&
     account.reason !== "not_read_yet"
-      ? `The cap isn't applied right now. ${unavailableText(account)}`
+      ? `${
+          isStrictLimit(step)
+            ? `The strict cap goes by the last count for up to ${STALE_MINUTES_HOURS} hours, then skips this step.`
+            : "The cap isn't applied right now."
+        } ${unavailableText(account)}`
       : null;
   const notes = [
     step.key === "machine" && step.runners ? MACHINE_NOTES[step.runners] : null,
@@ -1633,26 +1639,28 @@ function DirectHover({ direct, children }: { direct: DirectMinutes; children: Re
 function freeMinutesWarning(
   provider: FreeMinutesProvider,
   free: FreeMinutes | null,
+  strict: boolean,
 ): { text: string; setUp: string | null } | null {
   const label = RUNNER_LABELS[provider];
-  const takesAll = `so ${label} takes every job until then.`;
+  // A strict limit passes jobs on while there's no count; any other lets them through.
+  const every = strict ? `the strict cap skips ${label}` : `${label} takes every job`;
   if (!free) return { text: `${label}'s free minutes couldn't be read.`, setUp: null };
   switch (free.reason) {
     case null:
       return null;
     case "not_connected":
       return {
-        text: `${label} isn't connected, so its free minutes aren't counted and ${label} takes every job.`,
+        text: `${label} isn't connected, so its free minutes aren't counted and ${every}.`,
         setUp: `Connect ${label}`,
       };
     case "not_synced":
       return {
-        text: `The first ${label} sync runs within the hour, ${takesAll}`,
+        text: `The first ${label} sync runs within the hour, so ${every} until then.`,
         setUp: null,
       };
     case "token_rejected":
       return {
-        text: `${label} stopped accepting the token, so its free minutes aren't counted and ${label} takes every job.`,
+        text: `${label} stopped accepting the token, so its free minutes aren't counted and ${every}.`,
         setUp: "Paste a new one",
       };
     case "sync_failed":
@@ -1662,7 +1670,7 @@ function freeMinutesWarning(
       };
     case "read_failed":
       return {
-        text: `${label}'s account couldn't be read just now, so ${label} takes jobs until it can be.`,
+        text: `${label}'s account couldn't be read just now, so ${every} until it can be.`,
         setUp: null,
       };
     case "no_free_minutes": {

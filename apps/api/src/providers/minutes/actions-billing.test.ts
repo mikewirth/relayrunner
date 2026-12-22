@@ -622,7 +622,7 @@ describe("enterprise", () => {
       const { org, other, db } = await sharedEnterprise(ENTERPRISE_INSTALL + 10);
       const before = await accountUsage(db, org.installationId);
       expect(before).toMatchObject({ quotaMinutes: 50_000, enterpriseTrialEndsAt: null });
-      expect(minutesCheck(before, 80)).toBeNull();
+      expect(minutesCheck(before, { percent: 80 })).toBeNull();
 
       const on = await put(org, { enabled: true });
       expect(on.status).toBe(200);
@@ -633,7 +633,7 @@ describe("enterprise", () => {
       const endsAt = during!.enterpriseTrialEndsAt!;
       expect(Date.parse(endsAt) - Date.now()).toBeGreaterThan(29 * 86_400_000);
       expect(during).toMatchObject({ quotaMinutes: 3000, usedMinutes: 2500 });
-      expect(minutesCheck(during, 80)).toMatchObject({
+      expect(minutesCheck(during, { percent: 80 })).toMatchObject({
         reason: "minutes_limit",
         quotaMinutes: 3000,
       });

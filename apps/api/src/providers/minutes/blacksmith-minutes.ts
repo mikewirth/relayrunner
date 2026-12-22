@@ -67,8 +67,6 @@ export async function blacksmithMinutes(
     burnRatePerHour: null,
     cycleStart: month.toISOString(),
     syncedAt: connection?.lastSyncedAt?.toISOString() ?? null,
-    // A strict limit stops trusting the count once the hourly sync falls behind.
-    readAt: connection?.lastSyncedAt?.toISOString() ?? null,
   };
   if (!connection) return { ...base, status: "not_available", reason: "not_connected" };
   if (connection.failure === "token_rejected")
@@ -109,6 +107,8 @@ export async function blacksmithMinutes(
     // A sync that failed for another reason keeps the count it last read: still the best there
     // is, and it only falls behind, never ahead. The dashboard says it's behind.
     status: "ok",
+    // Only with a count: a strict limit trusts it until the hourly sync falls too far behind.
+    readAt: base.syncedAt,
     reason: connection.failure ? "sync_failed" : null,
     usedMinutes: (billed?.minutes ?? 0) / VCPUS_PER_FREE_MINUTE,
     burnRatePerHour: hours > 0 && burned > 0 ? burned / hours : null,
