@@ -115,6 +115,18 @@ function sampleWorkspaceOrder(): RunnerOrderResponse {
       },
       isDefault: false,
     };
+  // Strict minutes limits, with GitHub's last read failed (?sample=strict, ?sample=strict-stale).
+  if (sample === "strict" || sample === "strict-stale")
+    return {
+      order: {
+        steps: [
+          { key: "github", limit: { percent: 90, strict: true } },
+          { key: "blacksmith", limit: { percent: 80, strict: true } },
+          { key: "machine" },
+        ],
+      },
+      isDefault: false,
+    };
   // A partner provider step whose hold the balance doesn't cover (lib/sample/balance.ts).
   if (sample === "low-balance")
     return {

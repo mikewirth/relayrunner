@@ -1,6 +1,7 @@
 import {
   isOneTimeLimit,
   isFreeMinutesProvider,
+  isStrictLimit,
   maxWaitOf,
   RUNNER_LABELS,
   type RunnerStep,
@@ -67,7 +68,8 @@ export function nowhereToSpill(steps: RunnerStep[]): { after: string; machine: b
  * Why a step can never take a job, or null when it can: the same provider earlier in the order
  * with the same kind of cap set at least as high has already passed on every job this one would
  * see ("Blacksmith to 90%, then Blacksmith to 50%"). A step turned off above doesn't
- * count, nor does one that also passes jobs on for their wait, unless this one does so as soon.
+ * count, nor does one that also passes jobs on for their wait, unless this one does so as soon, or a
+ * strict limit above a plain one, which takes the jobs passed on while usage is unknown.
  */
 export function unreachableText(steps: RunnerStep[], index: number) {
   const step = steps[index]!;
@@ -77,6 +79,7 @@ export function unreachableText(steps: RunnerStep[], index: number) {
   const above = steps.slice(0, index).some((prev) => {
     const prevCap = prev.key === step.key && !prev.skipped ? capOf(prev) : null;
     if (prevCap?.kind !== cap.kind || prevCap.value < cap.value) return false;
+    if (isStrictLimit(prev) && !isStrictLimit(step)) return false;
     const prevWait = maxWaitOf(prev);
     return prevWait === undefined || (maxWaitOf(step) ?? Infinity) <= prevWait;
   });

@@ -6,7 +6,8 @@ import { sampleRouterAccounts } from "./router-setup.ts";
 /**
  * The workspace's GitHub account's minutes: one installation, so one account. The Router page's
  * `?sample=enterprise` and `?sample=personal` show an account of that kind instead,
- * `?sample=enterprise-shared` and `?sample=enterprise-trial` one judged on its enterprise's minutes, and
+ * `?sample=enterprise-shared` and `?sample=enterprise-trial` one judged on its enterprise's minutes,
+ * `?sample=strict` and `?sample=strict-stale` one GitHub refused after a read 2 or 8 hours ago, and
  * `?sample=default` none.
  */
 export function sampleActionsUsage(): ActionsUsage {
@@ -21,7 +22,9 @@ export function sampleActionsUsage(): ActionsUsage {
     return { accounts: sampleRouterAccounts(sample) };
   const now = new Date();
   const cycleStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
-  const readAt = new Date(now.getTime() - 6 * 60_000).toISOString();
+  const refused = sample === "strict" || sample === "strict-stale";
+  const minutesAgo = refused ? (sample === "strict" ? 120 : 480) : 6;
+  const readAt = new Date(now.getTime() - minutesAgo * 60_000).toISOString();
   const resetsAt = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
   const inDays = (days: number) => new Date(now.getTime() + days * 86_400_000).toISOString();
   const base = {
@@ -39,8 +42,9 @@ export function sampleActionsUsage(): ActionsUsage {
         ...base,
         installationId: 1,
         accountLogin: "relayrunner",
-        status: "ok",
-        reason: null,
+        ...(refused
+          ? { status: "not_available", reason: "missing_permission" }
+          : { status: "ok", reason: null }),
         plan: "free",
         quotaMinutes: 2000,
         usedMinutes: 1640,
