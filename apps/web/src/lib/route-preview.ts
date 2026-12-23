@@ -12,7 +12,7 @@ import {
   isOneTimeLimit,
   isFreeMinutesProvider,
   isStrictLimit,
-  isFreshCount,
+  isUsableCount,
   STALE_MINUTES_HOURS,
   MACHINE_RUNNER_NOUNS,
   machineRunnersOf,
@@ -186,7 +186,7 @@ export function previewRoute(
       ? TURNED_OFF
       : appMissing(step)
         ? APP_MISSING
-        : capReached(step, accounts, free, spend)
+        : capReached(step, accounts, free, spend, now)
           ? capUntil(step)
           : undefined;
   const verdicts: StepVerdict[] = [];
@@ -226,15 +226,9 @@ export function previewRoute(
       reason = accessText(label, { cause: "not_installed" });
       skip = APP_MISSING;
     } else if (step.key === "github" && step.limit) {
-      // Like the Router's minutesCheck: a strict limit goes by the last count's age, whether or not a
-      // read failed since.
       const strict = isStrictLimit(step);
       const judged = strict
-        ? mostUsed(
-            accounts,
-            ({ quotaMinutes, readAt }) =>
-              quotaMinutes !== null && isFreshCount(readAt, now.getTime()),
-          )
+        ? mostUsed(accounts, (account) => isUsableCount(account, true, now.getTime()))
         : worst;
       if (strict && !judged) {
         takes = false;
@@ -263,13 +257,11 @@ export function previewRoute(
         : "Past the trial's included minutes, so GitHub may refuse jobs";
     } else if (isFreeMinutesProvider(step.key) && "limit" in step && step.limit) {
       const count = free[step.key];
-      // Only Blacksmith's count lags, behind its hourly sync; the others are read when asked.
       if (
         isStrictLimit(step) &&
         // Paid from the balance, the provider's own free minutes don't count.
         !viaBalance(step.key) &&
-        (!counted(count) ||
-          (step.key === "blacksmith" && !isFreshCount(count.syncedAt, now.getTime())))
+        !isUsableCount(count, true, now.getTime())
       ) {
         takes = false;
         reason = unknownText(label);

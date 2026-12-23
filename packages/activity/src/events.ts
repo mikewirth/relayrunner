@@ -209,6 +209,11 @@ export const MinutesUsage = z.object({
 });
 export type MinutesUsage = z.infer<typeof MinutesUsage>;
 
+// Whose minutes a strict limit couldn't go by (blank when they were never read), and when they were
+// last read (ISO), if ever.
+export const MinutesUnknown = z.object({ account: z.string(), readAt: z.string().nullable() });
+export type MinutesUnknown = z.infer<typeof MinutesUnknown>;
+
 // backed_up: how many of the account's jobs on the provider had waited longer than `minutes`.
 export const Backlog = z.object({ jobs: z.number(), minutes: z.number() });
 export type Backlog = z.infer<typeof Backlog>;
@@ -324,9 +329,8 @@ export const RouteWalk = z.object({
       full: z.array(FullMachine).optional(),
       // minutes_limit and minutes_runway: the job's GitHub account and its usage at the pick.
       minutes: MinutesUsage.optional(),
-      // minutes_unknown: whose usage a strict limit couldn't read (blank when it never was), and
-      // when it was last read (ISO), if ever.
-      unknownMinutes: z.object({ account: z.string(), readAt: z.string().nullable() }).optional(),
+      // minutes_unknown: whose usage a strict limit couldn't go by, and when it was last read.
+      unknownMinutes: MinutesUnknown.optional(),
       // spend_limit: the job's account's spend on the provider this month.
       spend: SpendUsage.optional(),
       // start_limit: the plan window with no job starts left.

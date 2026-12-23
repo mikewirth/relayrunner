@@ -1029,7 +1029,7 @@ describe("pollActionsUsage", () => {
     expect(calls.tokens[usagePath]).toBe("Bearer spend-79");
   });
 
-  test("a refusal soon after a good read is tried again on the next poll", async () => {
+  test("a refusal soon after a good read is tried again within about an hour", async () => {
     const { db, installationId, org } = await connectedOrg();
     vi.spyOn(console, "log").mockImplementation(() => {});
     const hour = 60 * 60_000;
@@ -1042,7 +1042,8 @@ describe("pollActionsUsage", () => {
     };
     expect(await polledAt(0)).toBe(true);
     expect(await polledAt(1, 403)).toBe(true);
-    // Read well an hour before: it's tried again, and a good read clears the refusal.
+    expect(await polledAt(1.25, 403)).toBe(false);
+    // Read well two hours before: it's tried again, and a good read clears the refusal.
     expect(await polledAt(2)).toBe(true);
     expect((await accountUsage(db, installationId, at(2)))?.reason).toBeNull();
     // Still refused once the last good read is old: it backs off.

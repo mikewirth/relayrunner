@@ -146,8 +146,24 @@ export const STALE_MINUTES_HOURS = 6;
  * Whether a strict limit still trusts a count last read at `readAt` (ISO). A read that failed since
  * doesn't matter: the poll tries again, and until then the last count is the best there is.
  */
-export const isFreshCount = (readAt: string | null, now: number) =>
+const isFreshCount = (readAt: string | null, now: number) =>
   readAt !== null && now - Date.parse(readAt) <= STALE_MINUTES_HOURS * 60 * 60_000;
+
+/**
+ * Whether a minutes limit can judge a step by this usage, for the Router and the dashboard's preview
+ * of it. A strict limit goes by the count's age, whether or not a read failed since. A plain limit
+ * goes by the last read: an old count still counts, since it only ever undercounts. `readAt` is left
+ * out for a count that's always current.
+ */
+export const isUsableCount = <
+  T extends { status: string; quotaMinutes: number | null; readAt?: string | null },
+>(
+  usage: T | null | undefined,
+  strict: boolean,
+  now: number,
+): usage is T & { quotaMinutes: number } =>
+  !!usage?.quotaMinutes &&
+  (strict && usage.readAt !== undefined ? isFreshCount(usage.readAt, now) : usage.status === "ok");
 
 /** How the dashboard names each provider. */
 export const RUNNER_LABELS = byRunnerKey((key) =>

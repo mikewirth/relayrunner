@@ -1293,10 +1293,10 @@ function capOf(step: RunnerStep): Cap {
 /** The step with `cap` in place of its own, and everything else as it was. */
 function withCap(step: HostedStep | Extract<RunnerStep, { key: "github" }>, cap: Cap): RunnerStep {
   const { limit: _, spendLimit: __, ...base } = step as Extract<RunnerStep, { key: "github" }>;
-  const strict = "strict" in cap && cap.strict ? { strict: true as const } : {};
-  if (cap.kind === "zero") return { ...base, limit: { percent: 100, ...strict } } as RunnerStep;
-  if (cap.kind === "percent")
-    return { ...base, limit: { percent: cap.percent, ...strict } } as RunnerStep;
+  if (cap.kind === "zero" || cap.kind === "percent") {
+    const percent = cap.kind === "zero" ? 100 : cap.percent;
+    return { ...base, limit: { percent, ...(cap.strict && { strict: true }) } } as RunnerStep;
+  }
   if (cap.kind === "usd")
     return { ...base, spendLimit: { usd: cap.usd, ...(cap.once && { once: true }) } } as RunnerStep;
   return base as RunnerStep;
@@ -1464,6 +1464,7 @@ function CapMenu({
   // A minutes limit can be strict: no count, no jobs.
   const minutesCap = cap.kind === "zero" || cap.kind === "percent";
   const strict = minutesCap && cap.strict === true;
+  const zeroCap: Cap = { kind: "zero", strict: strict || undefined };
   const usdCap = (amount: number, oneTime = once): Cap => ({
     kind: "usd",
     usd: amount,
@@ -1476,7 +1477,7 @@ function CapMenu({
     setText(raw);
     const value = Number.parseInt(raw, 10);
     if (Number.isNaN(value)) return;
-    if (value === 0 && options.zero.allowed) onPick({ kind: "zero", strict: strict || undefined });
+    if (value === 0 && options.zero.allowed) onPick(zeroCap);
     else if (value >= 1 && options.usd) onPick(usdCap(Math.min(100_000, value)));
   }
   const chip = (
@@ -1554,7 +1555,7 @@ function CapMenu({
             "$0",
             () => {
               setText("0");
-              onPick({ kind: "zero", strict: strict || undefined });
+              onPick(zeroCap);
             },
             "zero",
           )}

@@ -13,7 +13,7 @@
 // A usage that can't be read (no quota, not read yet, a read error) never blocks a step, unless its
 // limit is strict: then the step goes by the last count for STALE_MINUTES_HOURS, so one failed read
 // doesn't move jobs, and passes the job on after that until a fresh count says there's room.
-import { isFreshCount, type MinutesLimit } from "@relayrunner/runner-order";
+import { isUsableCount, type MinutesLimit } from "@relayrunner/runner-order";
 
 /** What a minutes limit reads: a GitHub account's usage (AccountUsage), or Blacksmith's. */
 export interface MinutesUsage {
@@ -61,22 +61,13 @@ export function minutesCheck(
   limit: MinutesLimit,
   now = Date.now(),
 ): MinutesSkip | MinutesUnknown | null {
-  const { percent, strict } = limit;
-  // A strict limit goes by the count's age, whether or not a read failed since. A plain limit goes by
-  // the last read: an old count still counts, since it only ever undercounts.
-  const known =
-    strict && usage?.readAt !== undefined
-      ? isFreshCount(usage.readAt, now)
-      : usage?.status === "ok";
-  if (!usage?.quotaMinutes || !known)
-    return strict
-      ? {
-          reason: "minutes_unknown",
-          account: usage?.accountLogin ?? "",
-          // Without a quota there's no count to go by, however recent the read.
-          readAt: (usage?.quotaMinutes && usage.readAt) || null,
-        }
-      : null;
+  const { percent, strict = false } = limit;
+  if (!isUsableCount(usage, strict, now)) {
+    if (!strict) return null;
+    // Without a quota there's no count to go by, however recent the read.
+    const readAt = (usage?.quotaMinutes && usage.readAt) || null;
+    return { reason: "minutes_unknown", account: usage?.accountLogin ?? "", readAt };
+  }
   const { usedMinutes, quotaMinutes, burnRatePerHour, accountLogin } = usage;
   const skip = { account: accountLogin, usedMinutes, quotaMinutes, percent, burnRatePerHour };
   if (usedMinutes >= (quotaMinutes * percent) / 100) return { reason: "minutes_limit", ...skip };

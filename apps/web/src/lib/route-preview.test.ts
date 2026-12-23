@@ -141,6 +141,11 @@ describe("previewRoute", () => {
       blacksmith: sampleFreeMinutes("blacksmith", false),
     });
     expect(unsynced.steps[0]).toMatchObject({ state: "skipped", skip: "Skipped · usage unknown" });
+    const synced = { ...sampleFreeMinutes("blacksmith", true), usedMinutes: 100 };
+    const behind = (readAt: string) =>
+      previewRoute(blacksmith, [], [], { blacksmith: { ...synced, readAt } }, { now }).steps[0];
+    expect(behind("2026-11-30T11:00:00Z")?.state).toBe("next");
+    expect(behind("2026-11-30T03:00:00Z")?.skip).toBe("Skipped · usage unknown");
     // Paid from the balance, the provider's own free minutes don't count.
     const groundbox = [
       { key: "groundbox" as const, limit: { percent: 80, strict: true as const } },
