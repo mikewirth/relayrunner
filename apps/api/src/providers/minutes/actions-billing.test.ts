@@ -1029,6 +1029,27 @@ describe("pollActionsUsage", () => {
     expect(calls.tokens[usagePath]).toBe("Bearer spend-79");
   });
 
+  test("a refusal soon after a good read is tried again on the next poll", async () => {
+    const { db, installationId, org } = await connectedOrg();
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const hour = 60 * 60_000;
+    const at = (hours: number) => new Date(NOW.getTime() + hours * hour);
+    const usagePath = `/organizations/${org}/settings/billing/usage`;
+    const polledAt = async (hours: number, usageStatus?: number) => {
+      const calls = fakeGitHub(usageStatus ? { usageStatus } : { usage: [] });
+      await runActionsUsagePoll(keyedEnv(), at(hours));
+      return calls.some((call: string) => call.startsWith(usagePath));
+    };
+    expect(await polledAt(0)).toBe(true);
+    expect(await polledAt(1, 403)).toBe(true);
+    // Read well an hour before: it's tried again, and a good read clears the refusal.
+    expect(await polledAt(2)).toBe(true);
+    expect((await accountUsage(db, installationId, at(2)))?.reason).toBeNull();
+    // Still refused once the last good read is old: it backs off.
+    expect(await polledAt(9, 403)).toBe(true);
+    expect(await polledAt(10, 403)).toBe(false);
+  });
+
   test("records a token failure per installation and keeps going", async () => {
     const { db, installationId } = await connectedOrg();
     const broken = {

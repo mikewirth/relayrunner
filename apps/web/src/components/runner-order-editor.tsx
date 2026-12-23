@@ -1737,7 +1737,7 @@ function freeMinutesWarning(
           ? ` bills from its ${usd(free.balanceUsd)} of credit, so there are no free minutes to track.`
           : " has no free minutes to track.";
       return {
-        text: `${planName(provider, free)}${credit} Set a monthly spend cap to cap ${label}'s usage here.`,
+        text: `${planName(provider, free)}${credit}${strict ? ` The strict cap skips ${label}.` : ""} Set a monthly spend cap to cap ${label}'s usage here.`,
         setUp: null,
       };
     }

@@ -60,6 +60,7 @@ import type {
   MachineUnhealthy,
   NotSharedMachine,
 } from "@relayrunner/activity";
+import { freeOnGitHub } from "./github-refusals.ts";
 import {
   minutesCheck,
   type MinutesSkip,
@@ -1120,7 +1121,9 @@ export async function decideRoute(
         skipped.push({ key, reason: "github_refused", githubRefused: step.githubRefused });
       else {
         const over = step.limit ? minutesCheck(await (usage ??= githubUsage()), step.limit) : null;
-        if (over) {
+        // A public repo's standard runner uses no included minutes, so not knowing them is no reason to
+        // pass its jobs on.
+        if (over && !(over.reason === "minutes_unknown" && freeOnGitHub(job))) {
           skipped.push(minutesSkip(key, over));
           continue;
         }

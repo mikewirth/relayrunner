@@ -1697,6 +1697,20 @@ describe("decideRoute with a minutes limit", () => {
     );
   });
 
+  test("a strict limit keeps a public repo's free jobs while usage is unknown", async () => {
+    const strict: RunnerOrder = {
+      steps: [{ key: "github", limit: { percent: 80, strict: true } }, { key: "machine" }],
+    };
+    const open = { ...job, private: false };
+    const pick = (request: typeof job) => decideRoute(strict, request, free, async () => null);
+    expect(await pick({ ...open, github: ["ubuntu-latest"] })).toMatchObject({ step: "github" });
+    // Larger runners are billed on public repos too.
+    expect(await pick({ ...open, github: ["ubuntu-24-16core"] })).toMatchObject({
+      runner: null,
+      skipped: [{ reason: "minutes_unknown" }, { reason: "public_repo" }],
+    });
+  });
+
   test("usage is read once per pick, and only when a limited step is reached", async () => {
     const read = vi.fn(async () => usage({ usedMinutes: 1900 }));
     const twoLimited: RunnerOrder = {

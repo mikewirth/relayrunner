@@ -91,7 +91,8 @@ export const BURN_WINDOW_MS = 2 * HOUR_MS;
 // Shorter than this between the first and last reading in the window gives no burn rate.
 const MIN_BURN_SPAN_MS = 10 * 60_000;
 export const READING_RETENTION_MS = 48 * HOUR_MS;
-// An account whose billing GitHub refused is read again after this long, or sooner once something
+// An account whose billing GitHub refused is read again after this long, or sooner while its last good
+// read is newer than this, or once something
 // that could fix it happens: the installation changes (permissions accepted), the owner of a
 // personal account signs in again, or the org installs the Spend App.
 export const REFUSED_RETRY_MS = 6 * HOUR_MS;
@@ -136,8 +137,10 @@ export async function pollActionsUsage(env: Env, now = new Date()) {
     gt(schema.spendInstallation.createdAt, checkedAt),
     gt(schema.account.updatedAt, checkedAt),
   );
-  // A read GitHub refused waits REFUSED_RETRY_MS.
+  // A read GitHub refused waits REFUSED_RETRY_MS, unless the account was read that recently: one
+  // refusal can pass, and a strict minutes limit only trusts the last count for so long.
   const retryDue = or(
+    gt(schema.actionsBilling.readAt, new Date(now.getTime() - REFUSED_RETRY_MS)),
     isNull(schema.actionsBilling.failure),
     notInArray(schema.actionsBilling.failure, REFUSALS),
     lt(checkedAt, new Date(now.getTime() - REFUSED_RETRY_MS)),

@@ -83,7 +83,9 @@ Until the first sync, or if Blacksmith stops accepting the token, the cap never 
 
 A minutes limit normally lets jobs through while RelayRunner can't read the usage it checks: before the first read, after a read fails, or while a provider isn't connected. That keeps CI moving, but jobs can then run past a limit you meant to keep.
 
-To pass jobs on instead, make the limit strict: open the step's cap on the **Router** page and check the box to skip it while its usage can't be read, or add `:strict` to the step in the CLI, such as `github:80%:strict`. One failed read of GitHub's billing or Blacksmith's usage doesn't move your jobs: a strict step goes by the last count for up to 6 hours, then passes jobs on until it gets a new one. Jobs then go to the next step, and when no step takes them, the relay fails with the reason. The step takes jobs again once a fresh count shows room under the limit.
+To pass jobs on instead, make the limit strict: open the step's cap on the **Router** page and check the box to skip it while its usage can't be read, or add `:strict` to the step in the CLI, such as `github:80%:strict`. Jobs then go to the next step, and when no step takes them, the relay fails with the reason. The step takes jobs again once a fresh count shows room under the limit.
+
+One failed read of GitHub's billing or Blacksmith's usage doesn't move your jobs: a strict step goes by the last count for up to 6 hours, then passes jobs on until it gets a new one. Groundbox's free minutes are read live for each job, so a strict Groundbox step passes a job on whenever that read fails. A public repo's jobs on standard GitHub-hosted runners are free, so they still run while usage is unknown.
 
 ## Checklane's free minutes
 

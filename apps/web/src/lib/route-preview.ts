@@ -266,6 +266,8 @@ export function previewRoute(
       // Only Blacksmith's count lags, behind its hourly sync; the others are read when asked.
       if (
         isStrictLimit(step) &&
+        // Paid from the balance, the provider's own free minutes don't count.
+        !viaBalance(step.key) &&
         (!counted(count) ||
           (step.key === "blacksmith" && !isFreshCount(count.syncedAt, now.getTime())))
       ) {

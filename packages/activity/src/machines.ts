@@ -41,7 +41,7 @@ export const usedPercent = (minutes: Pick<MinutesUsage, "usedMinutes" | "quotaMi
   Math.floor((minutes.usedMinutes / minutes.quotaMinutes) * 100);
 
 /**
- * Why a strict minutes limit skipped its step: "relayrunner's included minutes can't be read yet,
+ * Why a strict minutes limit skipped its step: "relayrunner's included minutes aren't known yet,
  * so the strict limit skips GitHub-hosted until they are", or "… were last read over 6 hours ago,
  * so the strict limit skips Blacksmith until they're read again".
  */
@@ -53,7 +53,7 @@ export function minutesUnknownText(
   const who = unknown?.account ? `${unknown.account}'s` : "this workspace's";
   return unknown?.readAt
     ? `${who} ${kind} were last read over ${STALE_MINUTES_HOURS} hours ago, so the strict limit skips ${RUNNER_LABELS[key]} until they're read again`
-    : `${who} ${kind} can't be read yet, so the strict limit skips ${RUNNER_LABELS[key]} until they are`;
+    : `${who} ${kind} aren't known yet, so the strict limit skips ${RUNNER_LABELS[key]} until they are`;
 }
 
 /**

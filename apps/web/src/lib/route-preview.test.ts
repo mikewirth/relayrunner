@@ -141,6 +141,12 @@ describe("previewRoute", () => {
       blacksmith: sampleFreeMinutes("blacksmith", false),
     });
     expect(unsynced.steps[0]).toMatchObject({ state: "skipped", skip: "Skipped · usage unknown" });
+    // Paid from the balance, the provider's own free minutes don't count.
+    const groundbox = [
+      { key: "groundbox" as const, limit: { percent: 80, strict: true as const } },
+    ];
+    const paid = previewRoute(groundbox, [], [], {}, { viaBalance: () => true });
+    expect(paid.steps[0]?.state).toBe("next");
   });
 
   test("nothing takes the job when every step passes it on", () => {
