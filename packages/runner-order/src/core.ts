@@ -100,6 +100,7 @@ export const MINUTES_LIMIT_PROVIDERS = [
   "groundbox",
   "checklane",
   "jog",
+  "avrea",
 ] as const;
 export type MinutesLimitProvider = (typeof MINUTES_LIMIT_PROVIDERS)[number];
 
@@ -108,7 +109,13 @@ export const hasMinutesLimit = (key: RunnerKey): key is MinutesLimitProvider =>
   (MINUTES_LIMIT_PROVIDERS as readonly string[]).includes(key);
 
 /** The hosted providers whose monthly free minutes a connection counts, for their steps' limits. */
-export const FREE_MINUTES_PROVIDERS = ["blacksmith", "groundbox", "checklane", "jog"] as const;
+export const FREE_MINUTES_PROVIDERS = [
+  "blacksmith",
+  "groundbox",
+  "checklane",
+  "jog",
+  "avrea",
+] as const;
 export type FreeMinutesProvider = (typeof FREE_MINUTES_PROVIDERS)[number];
 
 export const isFreeMinutesProvider = (key: string): key is FreeMinutesProvider =>
@@ -128,6 +135,9 @@ export const FREE_MINUTES: Record<FreeMinutesProvider, number> = {
   checklane: 3_000,
   // Counted in 2-vCPU minutes too, while the account has credit. https://usejog.com/docs/runners/
   jog: 5_000,
+  // Its $12 monthly credit, in minutes of its 2-vCPU Linux runner ($0.004), until its billing_usage
+  // connection says what's left. https://avrea.com/pricing
+  avrea: 3_000,
 };
 
 /** A step's minutes limit, if it's a provider that takes one and has one. */
@@ -219,32 +229,6 @@ export function orderMachineRunners(order: RunnerOrder): MachineRunners | undefi
 /** Whether a step's spend limit is a one-time limit, which never starts over by itself. */
 export const isOneTimeLimit = (step: RunnerStep) =>
   "spendLimit" in step && step.spendLimit?.once === true;
-
-/**
- * A step's cap, without its quota: "When available", "While under 80%", "While under $100/mo",
- * "While under $10 total" (a one-time limit), "No cap".
- */
-export function ruleText(step: RunnerStep) {
-  if (step.key === "machine") return "When available";
-  if ("limit" in step && step.limit) return `While under ${step.limit.percent}%`;
-  if ("spendLimit" in step && step.spendLimit)
-    return `While under $${step.spendLimit.usd.toLocaleString("en-US")}${isOneTimeLimit(step) ? " total" : "/mo"}`;
-  return "No cap";
-}
-
-/** One step, with its cap as the Router page words it: "GitHub-hosted (while under 80%)". */
-export function stepText(step: RunnerStep) {
-  const label = machineStepLabel(step);
-  const limited = ("limit" in step && step.limit) || ("spendLimit" in step && step.spendLimit);
-  const maxWait = maxWaitOf(step);
-  const notes = [
-    ...(limited ? [ruleText(step).toLowerCase()] : []),
-    ...(isStrictLimit(step) ? ["skipped while usage is unknown"] : []),
-    ...(maxWait ? [`skipped when jobs wait over ${maxWait} min`] : []),
-    ...(step.skipped ? ["turned off"] : []),
-  ];
-  return notes.length ? `${label} (${notes.join(", ")})` : label;
-}
 
 /** A label each provider's relay input takes, such as `depot-ubuntu-24.04`. */
 export const RUNNER_EXAMPLES = byRunnerKey((key) =>
