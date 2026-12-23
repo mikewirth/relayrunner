@@ -53,6 +53,7 @@ const ROUTING_REASONS: Record<SkipReason | "not_in_order", string> = {
   github_refused: "GitHub refusing jobs for billing",
   provider_spend_limit: "provider's own spend limit reached",
   method_disabled: "not available through RelayRunner right now",
+  backed_up: "jobs waiting too long for a runner",
   not_in_order: "not in the runner order",
 };
 
